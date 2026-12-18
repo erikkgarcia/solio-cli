@@ -4,8 +4,8 @@ from pathlib import Path
 SOLIO_URL = "https://fpl.solioanalytics.com/"
 
 # Paths - relative to project root
-# __file__ is at src/solio_autosolve/config.py
-# .parent -> src/solio_autosolve/
+# __file__ is at src/solio_cli/config.py
+# .parent -> src/solio_cli/
 # .parent.parent -> src/
 # .parent.parent.parent -> project root
 PROJECT_ROOT = Path(__file__).parent.parent.parent

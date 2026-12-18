@@ -12,14 +12,14 @@ dependencies = [
 ]
 
 [project.scripts]
-solio = "solio_autosolve.main:main"
-solio-login = "solio_autosolve.login:main"
-solio-parse = "solio_autosolve.parser:main"
-solio-settings = "solio_autosolve.settings:main"
+solio = "solio_cli.main:main"
+solio-login = "solio_cli.login:main"
+solio-parse = "solio_cli.parser:main"
+solio-settings = "solio_cli.settings:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/solio_autosolve"]
+packages = ["src/solio_cli"]

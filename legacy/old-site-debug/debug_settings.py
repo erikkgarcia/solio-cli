@@ -2,8 +2,8 @@
 """Debug why settings aren't being applied."""
 
 from playwright.sync_api import sync_playwright
-from solio_autosolve.config import CHROME_PROFILE_DIR, OUTPUT_DIR
-from solio_autosolve.login import ensure_logged_in
+from solio_cli.config import CHROME_PROFILE_DIR, OUTPUT_DIR
+from solio_cli.login import ensure_logged_in
 import time
 
 print('Debugging settings application...')

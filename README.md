@@ -127,7 +127,7 @@ login, site changed) arrive as ntfy alerts.
 
 ## How it works
 
-Site layout as of December 2026 (details in the docstring of `src/solio_autosolve/solve.py`):
+Site layout as of December 2026 (details in the docstring of `src/solio_cli/solve.py`):
 
 1. Open Solio with the saved profile. Logged out = a **Continue with Google** box appears.
 2. **Optimise** tab: minimise the lineup overlay, set the horizon (`N GWs` button → slider), click
@@ -141,7 +141,7 @@ selectors to update are all in `solve.py` and `login.py`.
 ## Project layout
 
 ```
-src/solio_autosolve/
+src/solio_cli/
   main.py       # the `solio` command
   login.py      # login check, `solio-login`
   solve.py      # drives the Solio page, reads the result
