@@ -70,7 +70,8 @@ def format_results_ntfy(results: SolveResults) -> tuple[str, str]:
     moves = [p for p in results.gameweek_plans if p.transfers]
     for p in moves:
         ft = f"  ·  {p.free_transfers} FT" if p.free_transfers else ""
-        lines = [f"📅 {p.gameweek}{ft}  ·  {p.points} pts"]
+        itb = f"  ·  {p.bank.lstrip('£')} ITB" if p.bank else ""
+        lines = [f"📅 {p.gameweek}{ft}  ·  {p.points} pts{itb}"]
         lines += [f"{t.out_player} → {t.in_player}" for t in p.transfers]
         if p.extra:
             lines.append("🃏 " + ", ".join(p.extra))
