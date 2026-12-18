@@ -16,3 +16,7 @@ decision_disruption_probability: 0.75
 
 # Risk preference, -1.0 (cautious) .. 0 (balanced) .. 1.0 (aggressive).
 risk_preference: 0.0
+
+# Where to send the result: ntfy (phone notification, default), email, or both.
+# ntfy uses NTFY_URL/NTFY_TOPIC from .env, else the server's /etc/pi-alerts/ntfy.conf.
+notify: ntfy

@@ -111,10 +111,10 @@ uv run solio --horizon 5 --ddp 0.25
 uv run solio --preset safe          # Solio's own presets: default, "high risk", "low risk", optimistic, safe
 uv run solio --risk -0.5            # risk preference -1 (cautious) .. 1 (aggressive)
 
-# Skip email (just solve and display results)
-uv run solio --no-email
+# Don't send anything (just solve and display results)
+uv run solio --no-notify
 
-# Email the latest saved result without running a new solve
+# Send the latest saved result again without running a new solve
 uv run solio --no-solve
 ```
 
@@ -148,6 +148,13 @@ risk_preference: 0.0                   # -1 cautious .. 0 balanced .. 1 aggressi
 
 A preset is clicked first; the sliders are then set on top of it (leave a slider value out to keep
 the preset's value).
+
+## Where results go
+
+`notify:` in `solver_settings.yaml`: `ntfy` (phone notification, default), `email`, or `both`.
+ntfy uses `NTFY_URL` / `NTFY_TOPIC` from `.env`, or else the home server's `/etc/pi-alerts/ntfy.conf`.
+The notification lists the transfers per gameweek, the weeks to roll, and points vs your current plan;
+tapping it opens Solio. Problems (expired login, site changed) are sent the same way, with high priority.
 
 ## How it works (site layout, Dec 2026)
 
