@@ -37,6 +37,8 @@ class SolveResults:
     total_transfers: int
     final_bank: float
     gameweek_plans: list[GameweekPlan] = field(default_factory=list)
+    multiple_paths: bool = False  # True if multiple solution paths were found
+    num_paths: int = 1  # Number of paths found
 
 
 def parse_results_html(html_content: str) -> SolveResults:
@@ -50,12 +52,32 @@ def parse_results_html(html_content: str) -> SolveResults:
     """
     soup = BeautifulSoup(html_content, "html.parser")
 
-    # Parse total points and summary from evaluation node
+    # Parse total points and summary from evaluation node(s)
+    # If multiple paths exist, select the one with the highest points
     total_points = 0.0
     total_transfers = 0
     final_bank = 0.0
 
-    eval_node = soup.find("div", class_=lambda x: bool(x and "evaluationNode" in x))
+    eval_nodes = soup.find_all("div", class_=lambda x: bool(x and "evaluationNode" in x))
+    
+    # Find the evaluation node with the highest points
+    best_eval_node = None
+    max_points = 0.0
+    
+    for node in eval_nodes:
+        pts_span = node.find("span", {"class": "text-2xl"})
+        if pts_span:
+            try:
+                pts = float(pts_span.get_text(strip=True))
+                if pts > max_points:
+                    max_points = pts
+                    best_eval_node = node
+            except ValueError:
+                pass
+    
+    # Use the best eval node (or first one if none found)
+    eval_node = best_eval_node if best_eval_node else (eval_nodes[0] if eval_nodes else None)
+    
     if eval_node:
         # Look for total points (e.g., "639.6 pts")
         pts_span = eval_node.find("span", {"class": "text-2xl"})
@@ -88,9 +110,15 @@ def parse_results_html(html_content: str) -> SolveResults:
                         pass
 
     # Parse individual gameweek plans
+    # Note: When multiple paths exist, plan nodes from all paths are intermixed.
     gameweek_plans = []
     plan_nodes = soup.find_all("div", class_=lambda x: bool(x and "planNode" in x))
-
+    
+    # If multiple evaluation nodes exist, we'll deduplicate gameweeks
+    # by taking only the first occurrence of each gameweek
+    multiple_paths = len(eval_nodes) > 1
+    seen_gameweeks = set()
+    
     for node in plan_nodes:
         # Extract gameweek (e.g., "GW17")
         gw_elem = node.find(
@@ -166,6 +194,12 @@ def parse_results_html(html_content: str) -> SolveResults:
                 for out_p, in_p in zip(out_players, in_players):
                     transfers.append(Transfer(out_player=out_p, in_player=in_p))
 
+        # When multiple paths exist, only keep first occurrence of each gameweek
+        # to avoid showing all path variations
+        if multiple_paths and gameweek in seen_gameweeks:
+            continue
+        seen_gameweeks.add(gameweek)
+        
         plan = GameweekPlan(
             gameweek=gameweek,
             grade=grade,
@@ -188,6 +222,8 @@ def parse_results_html(html_content: str) -> SolveResults:
         total_transfers=total_transfers,
         final_bank=final_bank,
         gameweek_plans=gameweek_plans,
+        multiple_paths=multiple_paths,
+        num_paths=len(eval_nodes),
     )
 
 
@@ -223,6 +259,14 @@ def format_results_text(results: SolveResults, settings: dict | None = None) -> 
     lines.append("SOLIO OPTIMIZATION RESULTS")
     lines.append("=" * 50)
     lines.append("")
+    
+    # Add note if multiple paths were found
+    if results.multiple_paths:
+        lines.append(f"NOTE: {results.num_paths} solution paths detected in HTML snapshot.")
+        lines.append(f"Best path shown: {results.total_points} pts. Immediate GW below.")
+        lines.append("Saved HTML file shows the full interactive visualization.")
+        lines.append("")
+    
     lines.append(f"Total Projected Points: {results.total_points}")
     lines.append(f"Total Transfers: {results.total_transfers}")
     #lines.append(f"Final Bank: {results.final_bank}m")

@@ -201,6 +201,7 @@ def format_results_html(results: SolveResults, settings: dict | None = None) -> 
         """,
         f"""
             <div class="summary">
+                {f'<p style="background: #fff3cd; padding: 10px; border-radius: 4px; border-left: 4px solid #ffc107;"><strong>📊 {results.num_paths} solution paths detected.</strong><br>Best path shown: {results.total_points} pts.<br>View saved HTML file in your output folder for the full interactive visualization.</p>' if results.multiple_paths else ''}
                 <p><strong>Total Projected Points:</strong> {results.total_points}</p>
                 <p><strong>Total Transfers:</strong> {results.total_transfers}</p>
                 {f'<p><strong>Horizon:</strong> {settings.get("horizon_weeks", "N/A")} GWs </p>' if settings else ''}

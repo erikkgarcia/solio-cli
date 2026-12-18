@@ -195,8 +195,22 @@ def wait_for_solve_completion(page: Page, timeout_seconds: int = 300) -> bool:
             print("Preview Result found! Solve complete.")
             return True
 
+        # Try to get the progress percentage
+        progress_text = ""
+        try:
+            progress_span = page.locator('span.text-muted-foreground.text-xs')
+            if progress_span.count() > 0:
+                # Get the first matching element that looks like a percentage
+                for i in range(progress_span.count()):
+                    text = progress_span.nth(i).text_content()
+                    if text and '%' in text:
+                        progress_text = f" - Progress: {text}"
+                        break
+        except Exception:
+            pass  # Silently ignore if we can't get progress
+
         elapsed = int(time.time() - start_time)
-        print(f"  Waiting for results... ({elapsed}s elapsed)")
+        print(f"  Waiting for results... ({elapsed}s elapsed){progress_text}")
         time.sleep(5)  # Check every 5 seconds
 
     print("Solve timed out!")
@@ -250,8 +264,8 @@ def run_solve_on_page(
 
     # Wait for solve to complete
     if not wait_for_solve_completion(page, timeout_seconds=timeout_seconds):
-        print("Solve did not complete in time")
-        # Still try to fetch whatever results are available
+        print("Solve did not complete in time - cannot fetch reliable results")
+        return None
 
     # Fetch and return results
     results = fetch_results(page)
@@ -277,6 +291,15 @@ def fetch_results(page: Page) -> dict:
     # Wait for page to be stable
     page.wait_for_load_state("networkidle", timeout=10000)
     time.sleep(2)
+    
+    # Wait for React Flow to render all nodes
+    # Give it additional time to ensure all evaluation paths are loaded
+    print("Waiting for all solution paths to render...")
+    time.sleep(5)  # Additional wait for React Flow to render all paths
+    
+    # Check how many evaluation nodes are visible
+    eval_nodes = page.locator('[class*="evaluationNode"]').all()
+    print(f"Detected {len(eval_nodes)} evaluation node(s) in view")
 
     # Capture the full HTML for reference
     results["html"] = page.content()

@@ -6,13 +6,13 @@
 # Solver timeout in seconds (how long to wait for optimization to complete)
 # Default: 300 (5 minutes)
 # Note: This is a local timeout for our script, not sent to Solio
-timeout: 300
+timeout: 7200 # 2 hours
 
-# Horizon: Number of gameweeks to optimize ahead (1-10)
+# Horizon: Number of gameweeks to optimize ahead (1-12)
 # Lower values = faster solves, less forward planning
 # Higher values = slower solves, better long-term planning
 # Default: 10 gameweeks
-horizon_weeks: 10
+horizon_weeks: 12
 
 # Decision Disruption Probability (likelihood of needing to deviate from plan)
 # Default: 0.5 (50%)
