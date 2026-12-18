@@ -62,38 +62,37 @@ def send_ntfy(title: str, message: str, priority: str = "default", tags: str = "
 
 
 def format_results_ntfy(results: SolveResults) -> tuple[str, str]:
-    """Short title + body that reads well on a phone lock screen."""
+    """Short title + body for a phone. Emojis give the colour (the iPhone app shows plain text)."""
     span = results.gw_span.replace("–GW", "–")
-    if results.gain is not None:
-        title = f"FPL {span}: {results.gain:+.1f} pts with {results.total_transfers} transfers"
-    else:
-        title = f"FPL {span}: {results.total_points} pts, {results.total_transfers} transfers"
+    title = f"FPL {span}: {results.total_transfers} transfers · {results.total_points} pts"
 
-    lines = []
+    blocks = []
     moves = [p for p in results.gameweek_plans if p.transfers]
     for p in moves:
-        ft = f" ({p.free_transfers} FT)" if p.free_transfers else ""
-        lines.append(f"{p.gameweek}{ft}:")
-        lines += [f"  {t.out_player} → {t.in_player}" for t in p.transfers]
+        ft = f"  ·  {p.free_transfers} FT" if p.free_transfers else ""
+        lines = [f"📅 {p.gameweek}{ft}  ·  {p.points} pts"]
+        for t in p.transfers:
+            lines.append(f"🔴 {t.out_player}")
+            lines.append(f"🟢 {t.in_player}")
+            if t is not p.transfers[-1]:
+                lines.append("")
         if p.extra:
-            lines.append("  " + ", ".join(p.extra))
+            lines.append("🃏 " + ", ".join(p.extra))
+        blocks.append("\n".join(lines))
     if not moves:
-        lines.append("No transfers: roll every week.")
+        blocks.append("🔁 No transfers: roll every week.")
     else:
         rolls = [p.gameweek for p in results.gameweek_plans if not p.transfers]
         if rolls:
-            lines.append("Roll: " + ", ".join(g.replace("GW", "") for g in rolls))
-    lines.append("")
-    summary = f"{results.total_points} pts"
-    if results.current_plan_points is not None:
-        summary += f" (current plan {results.current_plan_points})"
-    if results.risk:
-        summary += f", {results.risk}"
-    lines.append(summary)
-    lines.append(f"Bank at the end {results.final_bank} · {settings_line(results.settings, results.preset)}")
-    return title, "\n".join(lines)
+            blocks.append("🔁 Roll: GW " + ", ".join(g.replace("GW", "") for g in rolls))
+
+    summary = [f"📊 {results.total_points} pts over {span}" + (f" ({results.risk})" if results.risk else ""),
+               f"💰 Bank at the end {results.final_bank}",
+               f"⚙️ {settings_line(results.settings, results.preset)}"]
+    blocks.append("\n".join(summary))
+    return title, "\n\n\n".join(blocks)
 
 
 def send_results_ntfy(results: SolveResults) -> None:
     title, body = format_results_ntfy(results)
-    send_ntfy(title, body, tags="soccer", click=SOLIO_URL)
+    send_ntfy(title, body, tags="soccer", click=SOLIO_URL)  # tag "soccer" = ⚽ before the title
