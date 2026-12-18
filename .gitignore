@@ -21,8 +21,11 @@ chrome_profile/
 # Output files
 output/
 
-# Gmail API credentials (contains OAuth tokens)
+# Old Gmail API credentials (legacy email code)
 credentials/
 
-# Debug scripts
+# Failure screenshots
 debug/
+
+# Manual run logs
+manual_run_*.log

@@ -1,36 +1,26 @@
 """Phone notifications via ntfy (https://ntfy.sh).
 
-Server and topic come from NTFY_URL / NTFY_TOPIC in .env, or else from the home server's
-alert config /etc/pi-alerts/ntfy.conf (same lines, shell format). The topic acts as a password:
-never print it.
+Server and topic come from NTFY_URL / NTFY_TOPIC in .env. The topic acts as a password:
+anyone who knows it can read and post, so pick a long random one and never print it.
 """
 
 import json
 import os
 import time
 import urllib.request
-from pathlib import Path
 
 from .config import SOLIO_URL
 from .parser import SolveResults, settings_line
 
-SERVER_CONF = Path("/etc/pi-alerts/ntfy.conf")
 MAX_BYTES = 4000  # ntfy turns longer messages into attachments
 PRIORITIES = {"min": 1, "low": 2, "default": 3, "high": 4, "max": 5, "urgent": 5}
 
 
 def _ntfy_target() -> tuple[str, str]:
-    url, topic = os.environ.get("NTFY_URL"), os.environ.get("NTFY_TOPIC")
-    if not (url and topic) and SERVER_CONF.exists():
-        for line in SERVER_CONF.read_text().splitlines():
-            key, _, val = line.partition("=")
-            val = val.strip().strip('"').strip("'")
-            if key.strip() == "NTFY_URL" and not url:
-                url = val
-            elif key.strip() == "NTFY_TOPIC" and not topic:
-                topic = val
-    if not (url and topic):
-        raise ValueError("ntfy not configured: set NTFY_URL and NTFY_TOPIC in .env")
+    url = os.environ.get("NTFY_URL") or "https://ntfy.sh"
+    topic = os.environ.get("NTFY_TOPIC")
+    if not topic:
+        raise ValueError("ntfy not configured: set NTFY_TOPIC (and optionally NTFY_URL) in .env")
     return url.rstrip("/"), topic
 
 

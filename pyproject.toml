@@ -8,9 +8,6 @@ dependencies = [
     "playwright>=1.57.0",
     "beautifulsoup4>=4.12.0",
     "python-dotenv>=1.0.0",
-    "google-auth>=2.0.0",
-    "google-auth-oauthlib>=1.0.0",
-    "google-api-python-client>=2.0.0",
     "pyyaml>=6.0.0",
 ]
 
@@ -18,8 +15,6 @@ dependencies = [
 solio = "solio_autosolve.main:main"
 solio-login = "solio_autosolve.login:main"
 solio-parse = "solio_autosolve.parser:main"
-solio-email = "solio_autosolve.email_sender:main"
-solio-gmail-setup = "solio_autosolve.gmail_api:main"
 solio-settings = "solio_autosolve.settings:main"
 
 [build-system]

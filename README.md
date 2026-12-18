@@ -1,348 +1,158 @@
 # Solio CLI
 
-CLI tool for FPL (Fantasy Premier League) optimization using [Solio Analytics](https://fpl.solioanalytics.com/). Automatically logs in, runs optimization solves with customizable settings, parses results, and sends email summaries of recommended transfers.
+Command-line tool that runs a Fantasy Premier League transfer optimisation on
+[Solio Analytics](https://fpl.solioanalytics.com/) and sends the plan to your phone with
+[ntfy](https://ntfy.sh).
 
-## Features
+It opens Solio in a headless Chromium with your saved login, applies your solver settings, clicks
+**Optimise**, reads the plan, and sends a notification like this:
 
-- **CLI Arguments**: Override solver settings directly from command line
-- **Automated Login**: Uses a persistent Chrome profile to maintain Google OAuth sessions
-- **Optimization Solve**: Configurable horizon and decision disruption settings
-- **Results Parsing**: Extracts transfer recommendations, projected points, and gameweek plans
-- **Email Notifications**: Sends formatted HTML emails via Gmail API (fast, reliable) or SMTP fallback
-- **Scheduled Runs**: Can be configured to run automatically via systemd timers (Linux) or Task Scheduler (Windows)
-- **Headless by Default**: Runs without a visible browser window (use --gui to show browser)
+```
+⚽ FPL GW16–27: 9 transfers · 762.6 pts
 
-## Prerequisites
+📅 GW16  ·  2/2 FT  ·  68.9 pts  ·  0.1 ITB
+Dubravka → Raya
+Schade → Ødegaard
 
-- Python 3.12+
-- [uv](https://docs.astral.sh/uv/) package manager
-- Google Chrome browser installed
-- A Solio Analytics account (with Google login)
-- Gmail account (Gmail API recommended, or App Password for SMTP fallback)
+
+📅 GW21  ·  1/5 FT  ·  62.6 pts  ·  0.0 ITB
+Gibbs-White → Wirtz
+
+...
+
+🔁 Roll: GW 17, 18, 19, 20, 23, 26, 27
+
+
+📊 762.6 pts over GW16–27 (±46.2)
+💰 Bank at the end £0.6
+⚙️ horizon 12 GWs, preset Safe, disruption 75%, risk +0.00
+```
+
+Tapping the notification opens Solio. Nothing is changed on your Solio account: the solver's
+result is only a draft, and drafts disappear when the page reloads.
+
+## Requirements
+
+- Linux (tested on Debian 13), Python 3.12+, [uv](https://docs.astral.sh/uv/)
+- Chromium (`apt install chromium`); the script uses the system browser if it finds one
+- A Solio account (Google sign-in)
+- The ntfy app on your phone
 
 ## Installation
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/yourusername/solio-cli.git
-   cd solio-cli
-   ```
+```bash
+git clone https://github.com/erikkgarcia/solio-cli.git
+cd solio-cli
+uv sync
+cp .env.example .env && chmod 600 .env   # then set NTFY_TOPIC (see below)
+```
 
-2. **Install dependencies**:
-   ```bash
-   uv sync
-   ```
+**ntfy:** pick a long random topic name (it works like a password: anyone who knows it can read
+and post), put it in `.env` as `NTFY_TOPIC=...`, and subscribe to the same topic in the ntfy app.
+`NTFY_URL` defaults to `https://ntfy.sh`; set it if you run your own ntfy server.
 
-3. **Install Playwright browsers** (first time only):
-   ```bash
-   uv run playwright install chromium
-   ```
+## Logging in to Solio
 
-4. **Create environment file**:
-   ```bash
-   cp .env.example .env
-   ```
-   
-   Edit `.env` with your email address:
-   ```
-   EMAIL_ADDRESS=your.email@gmail.com
-   ```
+Solio signs in with Google, and that can't be automated (passkeys, 2-step checks), so you log in
+by hand once. The session is saved in `chrome_profile/` and reused by every run.
 
-5. **Set up Gmail API** (recommended for fast, reliable email delivery):
-   
-   a. Go to [Google Cloud Console](https://console.cloud.google.com/)
-   
-   b. Create a new project (e.g., "Solio CLI")
-   
-   c. Enable the Gmail API:
-      - Search for "Gmail API" → Click "Enable"
-   
-   d. Configure OAuth consent screen:
-      - Go to "APIs & Services" → "OAuth consent screen"
-      - Select "External" → Create
-      - Fill in app name and your email
-      - Add your email as a test user
-   
-   e. Create OAuth credentials:
-      - Go to "APIs & Services" → "Credentials"
-      - Click "Create Credentials" → "OAuth client ID"
-      - Select "Desktop app" → Create
-      - Download the JSON file
-   
-   f. Save the JSON file as:
-      ```
-      credentials/credentials.json
-      ```
-   
-   g. Authorize the app:
-      ```bash
-      uv run solio-gmail-setup
-      ```
-      This opens a browser - sign in and authorize. Tokens are saved and auto-refresh.
+- **Machine with a screen:** `uv run solio-login --gui`, log in, wait for "Logged in".
+- **Headless server:** `scripts/solio-login-remote.sh` starts Solio in a browser you control from
+  another device (noVNC, reachable over Tailscale). It prints an address and a one-time password;
+  open it, log in, then press Enter in the terminal. Needs
+  `apt install xvfb x11vnc novnc websockify chromium`.
+  Passkeys don't work through the remote viewer: on Google's page choose **Try another way** and
+  use your password. The noVNC on-screen keyboard is unreliable in iPhone Safari; a laptop is easier.
+- **Check the login:** `uv run solio-login` (exit code 0 = logged in).
 
-   **Alternative: SMTP with App Password** (if you prefer not to use Gmail API)
-   
-   Add to `.env`:
-   ```
-   EMAIL_PASSWORD=your-16-char-app-password
-   ```
-   Create an App Password at: https://myaccount.google.com/apppasswords
-
-6. **Initial login** (required once; Solio signs in with Google, which can't be automated):
-   - On a machine with a screen: `uv run solio-login --gui`, log in, wait for "Logged in".
-   - On a headless server: `scripts/solio-login-remote.sh` opens Solio in a browser you control from
-     another device (noVNC over Tailscale; needs `xvfb x11vnc novnc websockify chromium`).
-     Passkeys don't work there: choose "Try another way" -> password.
-   - Check the saved login any time: `uv run solio-login`.
+When the login expires, `solio` stops with exit code 2 and sends a high-priority ntfy alert.
 
 ## Usage
 
-### Full Automation (Login + Solve + Email)
-
 ```bash
-# Default (headless mode)
-uv run solio
+uv run solio                     # optimise with solver_settings.yaml and send the notification
+uv run solio --no-notify         # optimise and print the plan only
+uv run solio --no-solve          # send the most recent saved result again
+uv run solio --gui               # show the browser (needs a screen)
 
-# With visible browser
-uv run solio --gui
+# Override settings for one run
+uv run solio --horizon 8 --ddp 0.5
+uv run solio --preset safe       # Solio presets: default, "high risk", "low risk", optimistic, safe
+uv run solio --risk -0.5         # -1 cautious .. 1 aggressive
 
-# Override solver settings via CLI
-uv run solio --horizon 5 --ddp 0.25
-uv run solio --preset safe          # Solio's own presets: default, "high risk", "low risk", optimistic, safe
-uv run solio --risk -0.5            # risk preference -1 (cautious) .. 1 (aggressive)
-
-# Don't send anything (just solve and display results)
-uv run solio --no-notify
-
-# Send the latest saved result again without running a new solve
-uv run solio --no-solve
+uv run solio-parse               # print the most recent saved result
+uv run solio-settings            # show the settings file
 ```
 
-### Individual Commands
+`scripts/solio-run` is a small wrapper so `solio` can be run from any folder (symlink it into
+`~/.local/bin`).
 
-```bash
-# Check the saved login (add --gui to log in by hand)
-uv run solio-login
+## Solver settings
 
-# Parse and display latest results
-uv run solio-parse
-
-# Email latest results
-uv run solio-email
-
-# Set up/test Gmail API
-uv run solio-gmail-setup
-```
-
-## Solver Settings
-
-Edit `solver_settings.yaml` in the project root (command-line options override it):
+`solver_settings.yaml`; command-line options override it.
 
 ```yaml
-timeout: 600                           # seconds to wait for Solio (a solve takes ~20 s)
+timeout: 600                           # seconds to wait for Solio (a solve takes ~10-20 s)
 horizon_weeks: 12                      # gameweeks to plan ahead: 1-19
 preset:                                # optional: default, "high risk", "low risk", optimistic, safe
 decision_disruption_probability: 0.75  # 0.0-1.0, higher = expect surprises, roll more transfers
 risk_preference: 0.0                   # -1 cautious .. 0 balanced .. 1 aggressive
 ```
 
-A preset is clicked first; the sliders are then set on top of it (leave a slider value out to keep
-the preset's value).
+A preset is applied first; the slider values are then set on top of it. Leave a slider value out
+(or use `--preset` on the command line without `--ddp`/`--risk`) to keep the preset's own value.
 
-## Where results go
+## Scheduled runs
 
-`notify:` in `solver_settings.yaml`: `ntfy` (phone notification, default), `email`, or `both`.
-ntfy uses `NTFY_URL` / `NTFY_TOPIC` from `.env`, or else the home server's `/etc/pi-alerts/ntfy.conf`.
-The notification lists the transfers per gameweek (out → in), the weeks to roll and the total;
-tapping it opens Solio. Problems (expired login, site changed) are sent the same way, with high priority.
-
-## How it works (site layout, Dec 2026)
-
-The script opens Solio with the saved login, goes to the **Optimise** tab, sets horizon / preset /
-sliders, clicks **Optimise**, waits for the draft to show **COMPLETE** in the **Plans** tab, and reads
-the plan from the plan tree (one box per gameweek: points, range, out -> in, bank, transfers used).
-Each run saves `output/results_<time>.json` (+ `.html` and `.png` of the page). Nothing is applied
-to your Solio account: drafts disappear when the page reloads. If something fails, a screenshot is
-saved in `debug/` and (with email on) an alert email is sent; an expired login gives exit code 2.
-
-## Scheduled Runs
-
-### Linux (systemd timers)
-
-Set up automatic twice-daily runs on Linux/Raspberry Pi:
+`scripts/setup_scheduled.sh` installs systemd user timers (default 10:00 and 18:00 every day) and
+enables lingering, so the runs also happen when you're not logged in:
 
 ```bash
-# Default times (10:00 AM and 6:00 PM)
-./scripts/setup_scheduled.sh
-
-# Custom times
-./scripts/setup_scheduled.sh --morning 08:00 --evening 20:00
-
-# Check timer status
-systemctl --user list-timers
-
-# View logs
-journalctl --user -u solio-cli.service -n 50
-
-# Run manually right now
-systemctl --user start solio-cli.service
-
-# Or just use the simple command
-uv run solio
-
-# Disable timers
-systemctl --user stop solio-cli-morning.timer solio-cli-evening.timer
-systemctl --user disable solio-cli-morning.timer solio-cli-evening.timer
+scripts/setup_scheduled.sh                       # or: --morning 08:00 --evening 20:00
+systemctl --user list-timers | grep solio
+journalctl --user -u solio-cli                   # output of the runs
 ```
 
-**Note**: Timers will run even when you're not logged in (uses systemd lingering).
+Each run also writes `logs/scheduled_run_<time>.log` (the last 30 are kept). Problems (expired
+login, site changed) arrive as ntfy alerts.
 
-### Windows (Task Scheduler)
+## Output files
 
-Set up automatic daily runs on Windows:
+| Path | What |
+|---|---|
+| `output/results_<time>.json` | The plan as data (gameweeks, transfers, points, bank, settings) |
+| `output/results_<time>.html` / `.png` | Snapshot of the Solio page after the solve |
+| `debug/solve_error_<time>.png` | Screenshot when a run fails |
+| `logs/` | Scheduled run logs |
 
-```powershell
-# Daily at 10:00 AM
-.\scripts\setup_scheduled_task.ps1 -Time "10:00"
+## How it works
 
-# Twice daily (7 AM and 7 PM)
-.\scripts\setup_scheduled_task.ps1 -Frequency "Twice"
+Site layout as of December 2026 (details in the docstring of `src/solio_autosolve/solve.py`):
 
-# Test the scheduled task
-schtasks /run /tn "Solio FPL AutoSolve"
+1. Open Solio with the saved profile. Logged out = a **Continue with Google** box appears.
+2. **Optimise** tab: minimise the lineup overlay, set the horizon (`N GWs` button → slider), click
+   a preset, set the **Disruption Probability** / **Risk Preference** sliders with the keyboard.
+3. Click **Optimise**. The **Plans** tab shows the draft as *Running*, then *COMPLETE*.
+4. Read the draft's chain of gameweek boxes (React Flow nodes linked by edges) and the Plans table.
 
-# Remove the scheduled task
-Unregister-ScheduledTask -TaskName "Solio FPL AutoSolve"
-```
+If Solio changes its layout, the run fails with a screenshot in `debug/` and an ntfy alert; the
+selectors to update are all in `solve.py` and `login.py`.
 
-**Note**: The scheduled task only runs when your PC is on and you're logged in.
-
-## Project Structure
-
-```
-solio-cli/
-├── src/solio_autosolve/
-│   ├── __init__.py
-│   ├── browser.py       # Browser context management
-│   ├── config.py        # Configuration and paths
-│   ├── email_sender.py  # Email functionality (Gmail API + SMTP fallback)
-│   ├── gmail_api.py     # Gmail API integration
-│   ├── login.py         # Login and authentication
-│   ├── main.py          # Main orchestrator with CLI argument parsing
-│   ├── parser.py        # Results HTML parsing
-│   ├── settings.py      # Solver settings management
-│   └── solve.py         # Optimization solve logic with settings application
-├── scripts/
-│   ├── run_scheduled.sh         # Bash runner for systemd/cron (Linux)
-│   ├── setup_scheduled.sh       # Creates systemd timers (Linux)
-│   ├── run_scheduled.ps1        # PowerShell runner for Task Scheduler (Windows)
-│   ├── run_scheduled.bat        # Batch file alternative (Windows)
-│   └── setup_scheduled_task.ps1 # Creates Windows scheduled task
-├── credentials/         # Gmail API credentials (gitignored)
-├── chrome_profile/      # Persistent Chrome profile (gitignored)
-├── output/              # Saved results HTML files (gitignored)
-├── logs/                # Scheduler logs (gitignored)
-├── .env                 # Email address (gitignored)
-├── pyproject.toml       # Project configuration
-└── README.md
-```
-
-## Customization for Your Own Use
-
-If you want to use this project for yourself, you'll need to change:
-
-### 1. Email Configuration
-
-**Option A: Gmail API (Recommended)**
-
-Faster and more reliable. Follow the Gmail API setup in the Installation section above.
-
-**Option B: SMTP with App Password**
-
-Edit `.env` with your credentials:
+## Project layout
 
 ```
-EMAIL_ADDRESS=your.email@gmail.com
-EMAIL_PASSWORD=your-app-password
+src/solio_autosolve/
+  main.py       # the `solio` command
+  login.py      # login check, `solio-login`
+  solve.py      # drives the Solio page, reads the result
+  parser.py     # result data + text summary
+  notify.py     # ntfy notification
+  settings.py   # solver_settings.yaml
+  browser.py    # Chromium with the persistent profile
+scripts/        # login helper, scheduler setup, wrappers
+legacy/         # old email delivery and old-site exploration scripts (not used)
 ```
-
-For Gmail, create an App Password at: https://myaccount.google.com/apppasswords
-
-For other providers, also set:
-```
-SMTP_SERVER=smtp.your-provider.com
-SMTP_PORT=587
-```
-
-### 2. Paths
-
-The scripts use relative paths, so no changes are needed. Just clone the repo anywhere and run from there.
-
-### 3. Schedule Time
-
-**Linux:**
-```bash
-./scripts/setup_scheduled.sh --morning 08:00 --evening 20:00
-```
-
-**Windows:**
-```powershell
-.\scripts\setup_scheduled_task.ps1 -Time "08:00"  # Your preferred time
-```
-
-### 4. Chrome Profile
-
-Delete the `chrome_profile/` folder and run `uv run solio-login` to create a fresh profile with your own Google account.
-
-## Troubleshooting
-
-### "This browser or app may not be secure" during Google login
-
-This happens because Google detects automation. The project uses real Chrome (not Chromium) with a persistent profile to avoid this. If it still occurs:
-1. Delete `chrome_profile/` folder
-2. Run `uv run solio-login` 
-3. Complete the login manually in the browser window
-
-### Unicode encoding errors in scheduled task
-
-Fixed by using ASCII characters in output. If you see `?` characters for player names with accents (e.g., Muñoz), this is a Windows console limitation - the email will display correctly.
-
-### Email not sending
-
-**If using Gmail API:**
-1. Run `uv run solio-gmail-setup` to check status
-2. Ensure `credentials/credentials.json` exists
-3. If `credentials/token.json` is missing, re-authorize by running the setup command
-
-**If using SMTP:**
-1. Check your `.env` file has correct `EMAIL_PASSWORD`
-2. For Gmail, ensure you're using an App Password, not your regular password
-3. SMTP emails may be delayed by Gmail - consider switching to Gmail API
-
-### Solve timeout
-
-The default timeout is 300 seconds (5 minutes). If solves consistently timeout:
-- Check your internet connection
-- The Solio servers might be under heavy load
-- Try running at a different time
-
-## How It Works
-
-1. **Login**: Opens Chrome with a persistent profile. If not logged in, prompts for Google OAuth. The session is saved for future runs.
-
-2. **Solve**: Navigates to Solio, clicks "Optimise", and polls for the "Preview Result" button to appear (indicates solve completion).
-
-3. **Parse**: Extracts data from the results HTML using BeautifulSoup:
-   - Total projected points
-   - Transfer recommendations per gameweek
-   - Expected points ranges and grades
-
-4. **Email**: Sends both plain text and HTML formatted results via Gmail API (instant delivery) or SMTP fallback.
 
 ## License
 
-MIT License - feel free to use and modify for your own FPL automation needs.
-
-## Disclaimer
-
-This project is not affiliated with Solio Analytics or the official Fantasy Premier League. Use at your own risk and be respectful of Solio's servers - don't run solves too frequently.
+MIT, see [LICENSE](LICENSE).
