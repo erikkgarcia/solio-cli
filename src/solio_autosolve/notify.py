@@ -71,11 +71,7 @@ def format_results_ntfy(results: SolveResults) -> tuple[str, str]:
     for p in moves:
         ft = f"  ·  {p.free_transfers} FT" if p.free_transfers else ""
         lines = [f"📅 {p.gameweek}{ft}  ·  {p.points} pts"]
-        for t in p.transfers:
-            lines.append(f"🔴 {t.out_player}")
-            lines.append(f"🟢 {t.in_player}")
-            if t is not p.transfers[-1]:
-                lines.append("")
+        lines += [f"{t.out_player} → {t.in_player}" for t in p.transfers]
         if p.extra:
             lines.append("🃏 " + ", ".join(p.extra))
         blocks.append("\n".join(lines))
@@ -90,7 +86,8 @@ def format_results_ntfy(results: SolveResults) -> tuple[str, str]:
                f"💰 Bank at the end {results.final_bank}",
                f"⚙️ {settings_line(results.settings, results.preset)}"]
     blocks.append("\n".join(summary))
-    return title, "\n\n\n".join(blocks)
+    # A line with only a zero-width space: ntfy strips leading blank lines, this keeps a gap under the title.
+    return title, "\u200b\n" + "\n\n\n".join(blocks)
 
 
 def send_results_ntfy(results: SolveResults) -> None:

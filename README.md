@@ -153,7 +153,7 @@ the preset's value).
 
 `notify:` in `solver_settings.yaml`: `ntfy` (phone notification, default), `email`, or `both`.
 ntfy uses `NTFY_URL` / `NTFY_TOPIC` from `.env`, or else the home server's `/etc/pi-alerts/ntfy.conf`.
-The notification lists the transfers per gameweek (🔴 out, 🟢 in), the weeks to roll and the total;
+The notification lists the transfers per gameweek (out → in), the weeks to roll and the total;
 tapping it opens Solio. Problems (expired login, site changed) are sent the same way, with high priority.
 
 ## How it works (site layout, Dec 2026)
