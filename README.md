@@ -88,12 +88,12 @@ CLI tool for FPL (Fantasy Premier League) optimization using [Solio Analytics](h
    ```
    Create an App Password at: https://myaccount.google.com/apppasswords
 
-6. **Initial login** (required once to set up Chrome profile):
-   ```bash
-   uv run solio-login
-   ```
-   
-   This opens a browser window. Log in with your Google account, then close the browser.
+6. **Initial login** (required once; Solio signs in with Google, which can't be automated):
+   - On a machine with a screen: `uv run solio-login --gui`, log in, wait for "Logged in".
+   - On a headless server: `scripts/solio-login-remote.sh` opens Solio in a browser you control from
+     another device (noVNC over Tailscale; needs `xvfb x11vnc novnc websockify chromium`).
+     Passkeys don't work there: choose "Try another way" -> password.
+   - Check the saved login any time: `uv run solio-login`.
 
 ## Usage
 
@@ -108,22 +108,21 @@ uv run solio --gui
 
 # Override solver settings via CLI
 uv run solio --horizon 5 --ddp 0.25
+uv run solio --preset safe          # Solio's own presets: default, "high risk", "low risk", optimistic, safe
+uv run solio --risk -0.5            # risk preference -1 (cautious) .. 1 (aggressive)
 
 # Skip email (just solve and display results)
 uv run solio --no-email
 
-# Email existing results without running a new solve
+# Email the latest saved result without running a new solve
 uv run solio --no-solve
 ```
 
 ### Individual Commands
 
 ```bash
-# Login only (sets up Chrome profile)
+# Check the saved login (add --gui to log in by hand)
 uv run solio-login
-
-# Run solve only
-uv run solio-solve
 
 # Parse and display latest results
 uv run solio-parse
@@ -137,42 +136,27 @@ uv run solio-gmail-setup
 
 ## Solver Settings
 
-Configure solver parameters by editing `solver_settings.yaml` in the project root:
+Edit `solver_settings.yaml` in the project root (command-line options override it):
 
 ```yaml
-timeout: 300                          # Script timeout in seconds (default: 300)
-horizon_weeks: 10                     # Gameweeks to plan ahead: 1-10 (default: 10)
-decision_disruption_probability: 0.5  # Transfer flexibility: 0.0-1.0 (default: 0.5)
+timeout: 600                           # seconds to wait for Solio (a solve takes ~20 s)
+horizon_weeks: 12                      # gameweeks to plan ahead: 1-19
+preset:                                # optional: default, "high risk", "low risk", optimistic, safe
+decision_disruption_probability: 0.75  # 0.0-1.0, higher = expect surprises, roll more transfers
+risk_preference: 0.0                   # -1 cautious .. 0 balanced .. 1 aggressive
 ```
 
-**Current Capabilities:**
-- ✅ **Horizon (1-10 GWs)**: Number of gameweeks to optimize ahead. Lower values = faster solves.
-- ✅ **Decision Disruption (0.0-1.0)**: Likelihood of deviating from plan due to injuries/opportunities. Higher values incentivize rolling more transfers for flexibility.
-  - Presets: 0.0 (Clear Skies), 0.25 (Breezy), 0.5 (Cloudy), 0.75 (Foggy), 1.0 (Storm)
-- ⏳ **Future**: Transfers, Risk Preference, Player Locks (discovered but not yet implemented)
+A preset is clicked first; the sliders are then set on top of it (leave a slider value out to keep
+the preset's value).
 
-Settings are automatically applied every time you run `solio` or `solio --headless`.
+## How it works (site layout, Dec 2026)
 
-**Example 1:** Set horizon to 1 gameweek for quick testing:
-```yaml
-# Edit solver_settings.yaml
-horizon_weeks: 1
-decision_disruption_probability: 0.5
-```
-
-**Example 2:** Conservative strategy (low disruption expectation):
-```yaml
-# Edit solver_settings.yaml
-horizon_weeks: 10
-decision_disruption_probability: 0.0  # Clear Skies
-```
-
-**Example 3:** Aggressive strategy (high disruption expectation):
-```yaml
-# Edit solver_settings.yaml
-horizon_weeks: 10
-decision_disruption_probability: 1.0  # Storm
-```
+The script opens Solio with the saved login, goes to the **Optimise** tab, sets horizon / preset /
+sliders, clicks **Optimise**, waits for the draft to show **COMPLETE** in the **Plans** tab, and reads
+the plan from the plan tree (one box per gameweek: points, range, out -> in, bank, transfers used).
+Each run saves `output/results_<time>.json` (+ `.html` and `.png` of the page). Nothing is applied
+to your Solio account: drafts disappear when the page reloads. If something fails, a screenshot is
+saved in `debug/` and (with email on) an alert email is sent; an expired login gives exit code 2.
 
 ## Scheduled Runs
 

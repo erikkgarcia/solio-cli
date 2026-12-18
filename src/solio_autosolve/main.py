@@ -1,11 +1,4 @@
-"""Main orchestrator for Solio FPL automation.
-
-This script performs the complete workflow:
-1. Login to Solio (if not already logged in)
-2. Run optimization solve
-3. Parse results
-4. Send email with results
-"""
+"""`solio`: log-in check -> optimise on Solio -> print and email the plan."""
 
 import argparse
 import sys
@@ -13,143 +6,89 @@ import sys
 from dotenv import load_dotenv
 
 from .browser import create_browser_context
-from .email_sender import send_results_email
-from .login import ensure_logged_in
-from .parser import format_results_text, parse_results_file
+from .email_sender import send_email, send_results_email
+from .login import NotLoggedIn, open_solio
+from .parser import format_results_text, latest_results_file, parse_results_file
+from .settings import load_solver_settings
 from .solve import run_solve_on_page
 
-# Load environment variables from .env file
 load_dotenv()
 
 
+def _alert(subject: str, text: str, enabled: bool) -> None:
+    """Email a problem, so scheduled runs don't fail silently."""
+    if not enabled:
+        return
+    try:
+        send_email(f"Solio FPL: {subject}", text)
+    except Exception as e:
+        print(f"(Could not send the alert email: {e})")
+
+
 def main() -> int:
-    """Run the complete Solio automation workflow.
+    ap = argparse.ArgumentParser(description="Automate FPL optimisation using Solio Analytics")
+    ap.add_argument("--no-email", action="store_true", help="Don't send the email")
+    ap.add_argument("--no-solve", action="store_true",
+                    help="Skip the solve and use the most recent saved result")
+    ap.add_argument("--gui", action="store_true", help="Show the browser window (needs a screen)")
+    ap.add_argument("--horizon", type=int, metavar="weeks", help="Gameweeks to plan ahead (1-19)")
+    ap.add_argument("--preset", metavar="name",
+                    help="Solio preset: default, 'high risk', 'low risk', optimistic, safe")
+    ap.add_argument("--ddp", type=float, metavar="0-1", help="Disruption probability (0.0-1.0)")
+    ap.add_argument("--risk", type=float, metavar="-1..1", help="Risk preference (-1 cautious .. 1 aggressive)")
+    args = ap.parse_args()
+    email = not args.no_email
 
-    Returns:
-        Exit code (0 for success, 1 for failure).
-    """
-    parser = argparse.ArgumentParser(
-        description="Automate FPL optimization using Solio Analytics"
-    )
-    parser.add_argument(
-        "--no-email",
-        action="store_true",
-        help="Skip sending email after solve",
-    )
-    parser.add_argument(
-        "--no-solve",
-        action="store_true",
-        help="Skip solve (useful for testing email with existing results)",
-    )
-    parser.add_argument(
-        "--gui",
-        action="store_true",
-        help="Run browser with visible window (default is headless)",
-    )
-    parser.add_argument(
-        "--horizon",
-        type=int,
-        metavar="weeks",
-        help="Override horizon setting (1-10 gameweeks)",
-    )
-    parser.add_argument(
-        "--ddp",
-        type=float,
-        metavar="probability",
-        help="Override decision disruption probability (0.0-1.0)",
-    )
-    args = parser.parse_args()
+    if args.no_solve:
+        results_file = latest_results_file()
+        if not results_file:
+            print("ERROR: no saved results (results_*.json) found")
+            return 1
+        print(f"Using most recent results: {results_file}")
+    else:
+        settings = load_solver_settings()
+        overrides = {"horizon_weeks": args.horizon, "preset": args.preset,
+                     "decision_disruption_probability": args.ddp, "risk_preference": args.risk}
+        if args.preset and args.ddp is None:
+            settings.pop("decision_disruption_probability", None)  # let the preset decide
+        if args.preset and args.risk is None:
+            settings.pop("risk_preference", None)
+        settings.update({k: v for k, v in overrides.items() if v is not None})
 
-    results_file = None
-
-    if not args.no_solve:
-        print("=" * 50)
-        print("SOLIO FPL AUTOMATION")
-        print("=" * 50)
-        print()
-
-        # Create browser context
+        print("=" * 50 + "\nSOLIO FPL AUTOMATION\n" + "=" * 50 + "\n")
         print("Starting browser...")
-        # Default to headless unless --gui flag is used
         playwright, context = create_browser_context(headless=not args.gui)
-
         try:
             page = context.pages[0] if context.pages else context.new_page()
-
-            # Step 1: Login if needed (this also navigates to Solio)
-            if not ensure_logged_in(page, context):
-                print("ERROR: Failed to log in")
-                return 1
-
-            # Step 3: Run solve
-            print()
-            print("Starting optimization solve...")
-            
-            # Prepare settings overrides from CLI args
-            settings_overrides = {}
-            if args.horizon is not None:
-                settings_overrides['horizon_weeks'] = args.horizon
-            if args.ddp is not None:
-                settings_overrides['decision_disruption_probability'] = args.ddp
-            
-            solve_results = run_solve_on_page(page, settings_overrides=settings_overrides)
-
-            if not solve_results or "output_file" not in solve_results:
-                print("ERROR: Solve failed or no results captured")
-                return 1
-
-            results_file = solve_results["output_file"]
-
+            open_solio(page)
+            results_file = run_solve_on_page(page, settings)["output_file"]
+        except NotLoggedIn as e:
+            print(f"\nERROR: {e}")
+            _alert("login expired", str(e), email)
+            return 2
+        except Exception as e:
+            print(f"\nERROR: {type(e).__name__}: {e}")
+            _alert("run failed", f"The Solio run failed:\n{type(e).__name__}: {e}\n\n"
+                   "The site may have changed. Screenshot in /srv/workspaces/solio-cli/debug/.", email)
+            return 1
         finally:
             context.close()
             playwright.stop()
             print("Browser closed.")
 
-    # Step 4: Parse and display results
+    results = parse_results_file(results_file)
     print()
-    print("Parsing results...")
+    print(format_results_text(results))
 
-    # Get actual settings used (from solve_results if available)
-    actual_settings = None
-    if results_file and 'settings' in (solve_results or {}):
-        actual_settings = solve_results.get('settings')
-    
-    if results_file:
-        results = parse_results_file(results_file)
-    else:
-        # Find most recent results file
-        from .config import OUTPUT_DIR
-
-        result_files = list(OUTPUT_DIR.glob("results_*.html"))
-        if not result_files:
-            print("ERROR: No results files found")
-            return 1
-
-        latest_file = max(result_files, key=lambda f: f.stat().st_mtime)
-        print(f"Using most recent results: {latest_file}")
-        results = parse_results_file(latest_file)
-
-    print()
-    print(format_results_text(results, settings=actual_settings))
-
-    # Step 5: Send email
-    if not args.no_email:
-        print()
-        print("Sending email...")
+    if email:
+        print("\nSending email...")
         try:
             send_results_email(results)
-        except ValueError as e:
-            print(f"Email configuration error: {e}")
-            return 1
         except Exception as e:
             print(f"Email sending failed: {e}")
             return 1
 
-    print()
-    print("=" * 50)
-    print("AUTOMATION COMPLETE")
-    print("=" * 50)
-
+    print("\n" + "=" * 50 + "\nDONE\n" + "=" * 50)
     return 0
 
 

@@ -28,7 +28,7 @@ echo "" | tee -a "$LOG_FILE"
 echo "Running: uv run solio" | tee -a "$LOG_FILE"
 echo "" | tee -a "$LOG_FILE"
 
-uv run solio 2>&1 | tee -a "$LOG_FILE"
+"${UV:-$HOME/.local/bin/uv}" run solio 2>&1 | tee -a "$LOG_FILE"
 EXIT_CODE=${PIPESTATUS[0]}
 
 echo "" | tee -a "$LOG_FILE"

@@ -1,173 +1,91 @@
-"""Login functionality for Solio FPL."""
+"""Login check for Solio FPL.
 
+Solio signs in with Google. That can't be automated (passkeys, 2-step checks), so the script
+only CHECKS the saved login in chrome_profile/. To log in again, run scripts/solio-login-remote.sh
+(opens Solio in a browser you can control from another device) or `solio-login --gui` on a
+machine with a screen.
+"""
+
+import argparse
 import time
 
-from playwright.sync_api import BrowserContext, Page
+from playwright.sync_api import Page
 
 from .browser import create_browser_context
-from .config import OUTPUT_DIR, SOLIO_URL
+from .config import SOLIO_URL
+
+LOGIN_HELP = (
+    "The Solio login has expired. Log in again with:\n"
+    "  /srv/workspaces/solio-cli/scripts/solio-login-remote.sh\n"
+    "(then open the printed address on a phone/laptop with Tailscale on, and click 'Continue with Google')."
+)
 
 
-def is_logged_in(page: Page) -> bool:
-    """Check if we're already logged in by seeing if the login dialog is NOT present."""
-    try:
-        # Give the page more time to load and process auth state
-        page.wait_for_load_state("networkidle", timeout=15000)
-        time.sleep(2)  # Extra wait for JS to process auth
-
-        # If the login dialog is visible, we're not logged in
-        dialog = page.locator('[data-slot="dialog-content"]')
-        if dialog.is_visible():
-            # Double-check - sometimes dialog appears briefly
-            time.sleep(1)
-            if dialog.is_visible():
-                return False
-        return True
-    except Exception:
-        return False
+class NotLoggedIn(Exception):
+    """The saved Solio login is missing or expired."""
 
 
-def login_to_solio(page: Page, context: BrowserContext) -> bool:
-    """
-    Handle the login flow when not already logged in.
-    Returns True if login was successful.
-    """
-    # Wait for the login dialog to appear
-    print("Waiting for login dialog...")
-    page.wait_for_selector('[data-slot="dialog-content"]', timeout=10000)
-
-    # Step 1: Accept the terms checkbox
-    print("Accepting terms...")
-    terms_checkbox = page.locator('button[role="checkbox"]#terms')
-    terms_checkbox.click()
-
-    # Step 2: Wait for the Google login button to become enabled
-    print("Waiting for Google login button to be enabled...")
-    google_button = page.get_by_role("button", name="Log in with Google")
-
-    # Poll until the button is enabled
-    max_wait = 5  # seconds
-    start_time = time.time()
-    while time.time() - start_time < max_wait:
-        if google_button.is_enabled():
-            break
-        time.sleep(0.1)
-    else:
-        print("Google button did not become enabled in time")
-        return False
-
-    # Step 3: Click the Google login button and handle the popup or redirect
-    print("Clicking Google login button...")
-    google_button.click()
-
-    # Wait for either a popup or a redirect to Google
-    time.sleep(2)
-
-    # Check if we got redirected (URL changed from Solio)
-    if "google" in page.url.lower() or "accounts.google" in page.url.lower():
-        print("Redirected to Google login page...")
-        print("Please complete Google login in the browser...")
-        try:
-            page.wait_for_url("**/fpl.solioanalytics.com/**", timeout=180000)
-            print("Redirected back to Solio!")
-        except Exception as e:
-            print(f"Waiting for redirect: {e}")
-    else:
-        # Check if there's a popup
-        pages = context.pages
-        if len(pages) > 1:
-            popup_page = pages[-1]
-            print("Google OAuth popup detected!")
-            print("Please complete the Google login in the popup window...")
-            try:
-                # Wait for the popup to close by polling
-                max_wait = 180  # 3 minutes
-                start = time.time()
-                while time.time() - start < max_wait:
-                    if popup_page.is_closed():
-                        break
-                    time.sleep(0.5)
-                print("Google popup closed!")
-            except Exception as e:
-                print(f"Popup handling: {e}")
-        else:
-            print("Waiting for authentication to complete...")
-
-    # Give the main page time to process the auth callback
-    time.sleep(3)
-
-    # Wait for the dialog to close after successful login
-    try:
-        page.wait_for_selector(
-            '[data-slot="dialog-content"]', state="hidden", timeout=30000
-        )
-        print("Login successful! Dialog closed.")
-        return True
-    except Exception as e:
-        # Check if we're actually logged in despite the dialog check
-        page.reload()
-        time.sleep(2)
-        if not page.locator('[data-slot="dialog-content"]').is_visible():
-            print("Login successful after reload!")
-            return True
-        print(f"Login may have failed or timed out: {e}")
-        return False
+def login_state(page: Page, timeout_s: float = 45) -> str:
+    """Return 'in' or 'out', waiting until the page shows one or the other."""
+    google = page.get_by_role("button", name="Continue with Google")
+    app_ready = page.get_by_role("tab", name="OPTIMISE")
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if google.count() and google.first.is_visible():
+            return "out"
+        if app_ready.count() and app_ready.first.is_visible():
+            # The sign-in box can pop up a moment after the app appears: look once more.
+            time.sleep(3)
+            if google.count() and google.first.is_visible():
+                return "out"
+            return "in"
+        time.sleep(0.5)
+    raise TimeoutError("Solio page did not finish loading (no app and no sign-in box)")
 
 
-def ensure_logged_in(page: Page, context: BrowserContext) -> bool:
-    """Navigate to Solio and ensure we're logged in. Returns True if successful."""
+def open_solio(page: Page) -> None:
+    """Open Solio and make sure we're logged in; raises NotLoggedIn otherwise."""
     print(f"Navigating to {SOLIO_URL}...")
-    page.goto(SOLIO_URL)
-
-    if is_logged_in(page):
-        print("Already logged in from saved session!")
-        return True
-    else:
-        print("Need to log in...")
-        login_success = login_to_solio(page, context)
-        if login_success:
-            print("Logged in successfully!")
-            print("Session saved in Chrome profile - future runs will be automatic.")
-            return True
-        else:
-            print("Login failed or was cancelled.")
-            return False
+    page.goto(SOLIO_URL, wait_until="domcontentloaded", timeout=60000)
+    if login_state(page) == "out":
+        raise NotLoggedIn(LOGIN_HELP)
+    print("Logged in (saved session).")
 
 
-def main():
-    """Run login and capture the page HTML after logging in."""
-    print("Starting Solio CLI - Login...")
+def main() -> int:
+    """`solio-login`: check the login, or (with --gui) open a window to log in by hand."""
+    ap = argparse.ArgumentParser(description="Check or renew the Solio login")
+    ap.add_argument("--gui", action="store_true",
+                    help="Open a visible browser to log in by hand (needs a screen)")
+    args = ap.parse_args()
 
-    p, context = create_browser_context()
-    page = context.new_page()
-
+    playwright, context = create_browser_context(headless=not args.gui)
     try:
-        if ensure_logged_in(page, context):
-            # Wait for page to fully load
-            print("Waiting for page to fully load...")
-            page.wait_for_load_state("networkidle", timeout=30000)
-            time.sleep(2)
-
-            # Capture and save the HTML
-            html_content = page.content()
-            output_file = OUTPUT_DIR / "logged_in_page.html"
-            output_file.write_text(html_content, encoding="utf-8")
-            print(f"Saved page HTML to: {output_file}")
-
-            # Keep browser open briefly
-            print("Browser will stay open for 10 seconds...")
-            time.sleep(10)
-        else:
-            print("Could not log in.")
+        page = context.pages[0] if context.pages else context.new_page()
+        page.goto(SOLIO_URL, wait_until="domcontentloaded", timeout=60000)
+        state = login_state(page)
+        if state == "in":
+            print("Logged in: the saved session works.")
+            return 0
+        if not args.gui:
+            print(LOGIN_HELP)
+            return 1
+        print("Log in with Google in the browser window. Waiting up to 10 minutes...")
+        deadline = time.time() + 600
+        while time.time() < deadline:
             time.sleep(5)
-
-    except Exception as e:
-        print(f"Error during automation: {e}")
-        time.sleep(5)
+            try:
+                if login_state(page, timeout_s=5) == "in":
+                    print("Logged in. The session is saved for future runs.")
+                    return 0
+            except TimeoutError:
+                pass
+        print("Gave up waiting for the login.")
+        return 1
     finally:
         context.close()
-        p.stop()
+        playwright.stop()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

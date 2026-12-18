@@ -5,6 +5,7 @@ Supports two methods:
 2. SMTP (fallback) - Works without Gmail API setup
 """
 
+import html
 import os
 import smtplib
 from datetime import datetime
@@ -14,8 +15,7 @@ from typing import TypedDict
 
 from dotenv import load_dotenv
 
-from .parser import SolveResults, format_results_text, parse_results_file
-from .settings import load_solver_settings
+from .parser import SolveResults, format_results_text, latest_results_file, parse_results_file, settings_line
 
 # Load environment variables from .env file
 load_dotenv()
@@ -67,67 +67,38 @@ def get_email_config() -> EmailConfig:
     }
 
 
-def send_results_email(
-    results: SolveResults,
-    recipient: str | None = None,
-    subject: str | None = None,
-    use_gmail_api: bool = True,
-) -> None:
-    """Send optimization results via email.
+def send_email(subject: str, text_content: str, html_content: str | None = None,
+               recipient: str | None = None, use_gmail_api: bool = True) -> None:
+    """Send an email (Gmail API if authorised, otherwise SMTP). Recipient defaults to EMAIL_ADDRESS."""
+    recipient = recipient or os.environ.get("EMAIL_ADDRESS")
+    if not recipient:
+        raise ValueError("EMAIL_ADDRESS is not set in .env")
+    html_content = html_content or f"<pre>{html.escape(text_content)}</pre>"
 
-    Uses Gmail API if configured, otherwise falls back to SMTP.
-
-    Args:
-        results: Parsed solve results to send.
-        recipient: Email recipient (defaults to sender address from config).
-        subject: Email subject (defaults to generated subject).
-        use_gmail_api: Whether to try Gmail API first (default: True).
-
-    Raises:
-        ValueError: If email configuration is missing.
-        smtplib.SMTPException: If SMTP email sending fails.
-    """
-    # Get recipient from config if not provided
-    config = get_email_config()
-    recipient = recipient or config["email_address"]
-
-    # Generate subject if not provided
-    if not subject:
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
-        if results.gameweek_plans:
-            first_gw = results.gameweek_plans[0].gameweek
-            last_gw = results.gameweek_plans[-1].gameweek
-            subject = f"Solio FPL Results: {first_gw}-{last_gw} ({results.total_points} pts) - {timestamp}"
-        else:
-            subject = f"Solio FPL Optimization Results - {timestamp}"
-
-    # Prepare content
-    settings = load_solver_settings(verbose=False)
-    text_content = format_results_text(results, settings=settings)
-    html_content = format_results_html(results, settings)
-
-    # Try Gmail API first if enabled
     if use_gmail_api:
         try:
             from .gmail_api import is_gmail_api_authorized, send_email_gmail_api
 
             if is_gmail_api_authorized():
-                send_email_gmail_api(
-                    to=recipient,
-                    subject=subject,
-                    text_content=text_content,
-                    html_content=html_content,
-                )
+                send_email_gmail_api(to=recipient, subject=subject,
+                                     text_content=text_content, html_content=html_content)
                 return
-            else:
-                print("Gmail API not authorized, falling back to SMTP...")
+            print("Gmail API not authorized, falling back to SMTP...")
         except ImportError:
             print("Gmail API dependencies not installed, using SMTP...")
         except Exception as e:
             print(f"Gmail API failed ({e}), falling back to SMTP...")
 
-    # Fall back to SMTP
+    config = get_email_config()
     _send_via_smtp(config, recipient, subject, text_content, html_content)
+
+
+def send_results_email(results: SolveResults, recipient: str | None = None) -> None:
+    """Email the optimisation result."""
+    gain = f", {results.gain:+.1f} vs current" if results.gain is not None else ""
+    subject = (f"Solio FPL: {results.gw_span} {results.total_points} pts{gain}, "
+               f"{results.total_transfers} transfers - {datetime.now():%Y-%m-%d %H:%M}")
+    send_email(subject, format_results_text(results), format_results_html(results), recipient)
 
 
 def _send_via_smtp(
@@ -166,106 +137,72 @@ def _send_via_smtp(
     print(f"Email sent successfully via SMTP to {recipient}")
 
 
-def format_results_html(results: SolveResults, settings: dict | None = None) -> str:
-    """Format results as HTML for email.
-
-    Args:
-        results: Parsed solve results.
-        settings: Solver settings used for optimization (optional).
-
-    Returns:
-        HTML formatted string.
-    """
-    html_parts = [
-        """
-        <html>
-        <head>
-            <style>
-                body { font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; }
-                h1 { color: #1a472a; border-bottom: 2px solid #1a472a; padding-bottom: 10px; }
-                .summary { background: #f5f5f5; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
-                .summary p { margin: 5px 0; }
-                .gameweek { border: 1px solid #ddd; border-radius: 8px; margin-bottom: 15px; padding: 15px; }
-                .gw-header { display: flex; justify-content: space-between; margin-bottom: 10px; }
-                .gw-title { font-size: 18px; font-weight: bold; }
-                .grade { color: #059669; font-weight: bold; }
-                .transfer { margin: 5px 0; padding: 8px; background: #e8f5e9; border-radius: 4px; }
-                .transfer-out { color: #c62828; }
-                .transfer-in { color: #2e7d32; }
-                .arrow { margin: 0 10px; color: #666; }
-                .no-transfers { color: #666; font-style: italic; }
-            </style>
-        </head>
-        <body>
-            <h1>⚽ Solio FPL Optimization Results</h1>
-        """,
-        f"""
-            <div class="summary">
-                {f'<p style="background: #fff3cd; padding: 10px; border-radius: 4px; border-left: 4px solid #ffc107;"><strong>📊 {results.num_paths} solution paths detected.</strong><br>Best path shown: {results.total_points} pts.<br>View saved HTML file in your output folder for the full interactive visualization.</p>' if results.multiple_paths else ''}
-                <p><strong>Total Projected Points:</strong> {results.total_points}</p>
-                <p><strong>Total Transfers:</strong> {results.total_transfers}</p>
-                {f'<p><strong>Horizon:</strong> {settings.get("horizon_weeks", "N/A")} GWs </p>' if settings else ''}
-                {f'<p><strong>Decision Disruption:</strong> {settings.get("decision_disruption_probability", "N/A"):.0%}</p>' if settings else ''}
-            </div>
-        """,
-    ]
-
-    for plan in results.gameweek_plans:
-        transfers_html = ""
-        if plan.transfers:
-            for t in plan.transfers:
-                transfers_html += f"""
-                    <div class="transfer">
-                        <span class="transfer-out">{t.out_player}</span>
-                        <span class="arrow">→</span>
-                        <span class="transfer-in">{t.in_player}</span>
-                    </div>
-                """
-        else:
-            transfers_html = '<p class="no-transfers">No transfers this week</p>'
-
-        html_parts.append(f"""
-            <div class="gameweek">
-                <div class="gw-header">
-                    <span class="gw-title">{plan.gameweek}</span>
-                    <span class="grade">{plan.grade} ({plan.points_range})</span>
-                </div>
-                <p>Transfers: {plan.transfers_used} | Bank: £{plan.bank}m</p>
-                {transfers_html}
-            </div>
-        """)
-
-    html_parts.append("""
-        </body>
-        </html>
-    """)
-
-    return "".join(html_parts)
+def format_results_html(results: SolveResults) -> str:
+    """HTML version of the result for the email."""
+    e = html.escape
+    parts = ["""
+<html><head><style>
+ body { font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; }
+ h1 { color: #1a472a; border-bottom: 2px solid #1a472a; padding-bottom: 10px; }
+ .summary { background: #f5f5f5; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
+ .summary p { margin: 5px 0; }
+ .gameweek { border: 1px solid #ddd; border-radius: 8px; margin-bottom: 12px; padding: 12px 15px; }
+ .gw-title { font-size: 18px; font-weight: bold; }
+ .pts { color: #059669; font-weight: bold; float: right; }
+ .info { color: #555; font-size: 13px; margin: 4px 0 6px; }
+ .transfer { margin: 4px 0; padding: 6px 8px; background: #e8f5e9; border-radius: 4px; }
+ .out { color: #c62828; } .in { color: #2e7d32; } .arrow { margin: 0 8px; color: #666; }
+ .none { color: #888; font-style: italic; font-size: 13px; }
+</style></head><body>
+<h1>⚽ Solio FPL Optimisation</h1>
+"""]
+    gain = ""
+    if results.gain is not None:
+        gain = (f"<p><strong>Your current plan:</strong> {results.current_plan_points} pts "
+                f"(<strong>{results.gain:+.1f}</strong> with this plan)</p>")
+    risk = f"<p><strong>Uncertainty:</strong> {e(results.risk)} pts</p>" if results.risk else ""
+    parts.append(f"""
+<div class="summary">
+ <p><strong>Projected points ({e(results.gw_span)}):</strong> {results.total_points}</p>
+ {gain}
+ <p><strong>Transfers:</strong> {results.total_transfers} &nbsp; <strong>Bank at the end:</strong> {e(results.final_bank)}</p>
+ {risk}
+ <p><strong>Settings:</strong> {e(settings_line(results.settings, results.preset))}</p>
+</div>""")
+    for p in results.gameweek_plans:
+        rng = f" <span style='color:#888;font-weight:normal'>({e(p.points_range)})</span>" if p.points_range else ""
+        moves = "".join(
+            f'<div class="transfer"><span class="out">{e(t.out_player)}</span>'
+            f'<span class="arrow">→</span><span class="in">{e(t.in_player)}</span></div>'
+            for t in p.transfers
+        ) or '<p class="none">No transfers</p>'
+        extra = (" | " + e(", ".join(p.extra))) if p.extra else ""
+        parts.append(f"""
+<div class="gameweek">
+ <span class="gw-title">{e(p.gameweek)}</span><span class="pts">{p.points} pts{rng}</span>
+ <p class="info">Transfers {e(p.free_transfers or '-')} | Bank {e(p.bank or '-')}{extra}</p>
+ {moves}
+</div>""")
+    parts.append("</body></html>")
+    return "".join(parts)
 
 
 def main() -> None:
-    """Send the most recent results via email."""
-    from .config import OUTPUT_DIR
-
-    # Find most recent results file
-    result_files = list(OUTPUT_DIR.glob("results_*.html"))
-    if not result_files:
-        print("No results files found in output directory.")
+    """`solio-email`: send the most recent saved result."""
+    f = latest_results_file()
+    if not f:
+        print("No results_*.json files in the output folder yet.")
         return
-
-    latest_file = max(result_files, key=lambda f: f.stat().st_mtime)
-    print(f"Parsing: {latest_file}")
-
-    results = parse_results_file(latest_file)
+    print(f"Parsing: {f}")
+    results = parse_results_file(f)
     print(format_results_text(results))
     print()
-
     try:
         send_results_email(results)
-    except ValueError as e:
-        print(f"Configuration error: {e}")
-    except smtplib.SMTPException as e:
-        print(f"Email sending failed: {e}")
+    except ValueError as err:
+        print(f"Configuration error: {err}")
+    except smtplib.SMTPException as err:
+        print(f"Email sending failed: {err}")
 
 
 if __name__ == "__main__":

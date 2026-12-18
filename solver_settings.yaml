@@ -1,21 +1,18 @@
-# Solio Solver Settings Configuration
-# 
-# This file defines solver parameters that will be applied before running optimization.
-# Only includes settings that have been tested and confirmed to work with Solio's UI.
+# Solio solver settings (applied on the Optimise tab before each run).
+# Command-line options (--horizon, --preset, --ddp, --risk) override these.
 
-# Solver timeout in seconds (how long to wait for optimization to complete)
-# Default: 300 (5 minutes)
-# Note: This is a local timeout for our script, not sent to Solio
-timeout: 7200 # 2 hours
+# How long to wait for Solio to finish, in seconds (a solve took ~20 s in Dec 2026).
+timeout: 600
 
-# Horizon: Number of gameweeks to optimize ahead (1-12)
-# Lower values = faster solves, less forward planning
-# Higher values = slower solves, better long-term planning
-# Default: 10 gameweeks
+# Gameweeks to plan ahead (the site allows 1-19).
 horizon_weeks: 12
 
-# Decision Disruption Probability (likelihood of needing to deviate from plan)
-# Default: 0.5 (50%)
-# Range: 0.0-1.0 (higher = more transfer flexibility, rolls more transfers)
-# Presets: 0.0 (Clear Skies), 0.25 (Breezy), 0.5 (Cloudy), 0.75 (Foggy), 1.0 (Storm)
+# Optional Solio preset: default (disruption 50%), "high risk", "low risk",
+# optimistic (0%), safe (75%). Leave empty to only use the sliders below.
+preset:
+
+# Disruption probability, 0.0-1.0 (higher = expect more surprises, roll more transfers).
 decision_disruption_probability: 0.75
+
+# Risk preference, -1.0 (cautious) .. 0 (balanced) .. 1.0 (aggressive).
+risk_preference: 0.0

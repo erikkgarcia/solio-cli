@@ -17,12 +17,10 @@ dependencies = [
 [project.scripts]
 solio = "solio_autosolve.main:main"
 solio-login = "solio_autosolve.login:main"
-solio-solve = "solio_autosolve.solve:main"
 solio-parse = "solio_autosolve.parser:main"
 solio-email = "solio_autosolve.email_sender:main"
 solio-gmail-setup = "solio_autosolve.gmail_api:main"
 solio-settings = "solio_autosolve.settings:main"
-solio-explore = "solio_autosolve.explore_settings:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -1,312 +1,149 @@
-"""Parse Solio optimization results HTML to extract transfer recommendations."""
+"""Turn a saved Solio result (results_*.json, written by solve.py) into a summary."""
 
-import re
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
-
-from bs4 import BeautifulSoup
-
-from .settings import load_solver_settings
 
 
 @dataclass
 class Transfer:
-    """A single transfer recommendation."""
-
     out_player: str
     in_player: str
 
 
 @dataclass
 class GameweekPlan:
-    """Optimization plan for a single gameweek."""
-
-    gameweek: str  # e.g., "GW17"
-    grade: str  # e.g., "A-", "B+"
-    points_range: str  # e.g., "60-73 pts"
-    transfers_used: str  # e.g., "1 / 3"
-    bank: str  # e.g., "1.5"
+    gameweek: str  # "GW17"
+    points: float | None  # expected points
+    low: float | None  # range shown under the points, relative (e.g. -5)
+    high: float | None  # e.g. +18
+    bank: str  # "£0.1"
+    free_transfers: str  # "1/5" = transfers used / available
     transfers: list[Transfer] = field(default_factory=list)
+    extra: list[str] = field(default_factory=list)  # other labels in the box (e.g. a chip)
+
+    @property
+    def points_range(self) -> str:
+        if self.points is None or self.low is None or self.high is None:
+            return ""
+        return f"{self.points + self.low:.0f}–{self.points + self.high:.0f}"
 
 
 @dataclass
 class SolveResults:
-    """Complete results from an optimization solve."""
-
     total_points: float
     total_transfers: int
-    final_bank: float
+    final_bank: str
     gameweek_plans: list[GameweekPlan] = field(default_factory=list)
-    multiple_paths: bool = False  # True if multiple solution paths were found
-    num_paths: int = 1  # Number of paths found
+    settings: dict = field(default_factory=dict)
+    preset: str = ""
+    risk: str = ""  # "±46.2" from the plans table
+    current_plan_points: float | None = None  # your saved plan (no changes) over the same weeks
+    created: str = ""
+
+    @property
+    def gain(self) -> float | None:
+        if self.current_plan_points is None:
+            return None
+        return round(self.total_points - self.current_plan_points, 1)
+
+    @property
+    def gw_span(self) -> str:
+        if not self.gameweek_plans:
+            return ""
+        return f"{self.gameweek_plans[0].gameweek}–{self.gameweek_plans[-1].gameweek}"
 
 
-def parse_results_html(html_content: str) -> SolveResults:
-    """Parse the Solio results HTML and extract transfer recommendations.
-
-    Args:
-        html_content: Raw HTML content from the results page.
-
-    Returns:
-        SolveResults object containing all parsed data.
-    """
-    soup = BeautifulSoup(html_content, "html.parser")
-
-    # Parse total points and summary from evaluation node(s)
-    # If multiple paths exist, select the one with the highest points
-    total_points = 0.0
-    total_transfers = 0
-    final_bank = 0.0
-
-    eval_nodes = soup.find_all("div", class_=lambda x: bool(x and "evaluationNode" in x))
-    
-    # Find the evaluation node with the highest points
-    best_eval_node = None
-    max_points = 0.0
-    
-    for node in eval_nodes:
-        pts_span = node.find("span", {"class": "text-2xl"})
-        if pts_span:
-            try:
-                pts = float(pts_span.get_text(strip=True))
-                if pts > max_points:
-                    max_points = pts
-                    best_eval_node = node
-            except ValueError:
-                pass
-    
-    # Use the best eval node (or first one if none found)
-    eval_node = best_eval_node if best_eval_node else (eval_nodes[0] if eval_nodes else None)
-    
-    if eval_node:
-        # Look for total points (e.g., "639.6 pts")
-        pts_span = eval_node.find("span", {"class": "text-2xl"})
-        if pts_span:
-            pts_text = pts_span.get_text(strip=True)
-            try:
-                total_points = float(pts_text)
-            except ValueError:
-                pass
-
-        # Look for transfer count and bank in the summary
-        summary_ps = eval_node.find_all("p", {"class": "flex"})
-        for p in summary_ps:
-            text = p.get_text(strip=True)
-            # Bank value (e.g., "0.1")
-            if "pound-sterling" in str(p):
-                match = re.search(r"[\d.]+", text)
-                if match:
-                    try:
-                        final_bank = float(match.group())
-                    except ValueError:
-                        pass
-            # Transfer count (e.g., "10")
-            elif "arrow-left-right" in str(p):
-                match = re.search(r"\d+", text)
-                if match:
-                    try:
-                        total_transfers = int(match.group())
-                    except ValueError:
-                        pass
-
-    # Parse individual gameweek plans
-    # Note: When multiple paths exist, plan nodes from all paths are intermixed.
-    gameweek_plans = []
-    plan_nodes = soup.find_all("div", class_=lambda x: bool(x and "planNode" in x))
-    
-    # If multiple evaluation nodes exist, we'll deduplicate gameweeks
-    # by taking only the first occurrence of each gameweek
-    multiple_paths = len(eval_nodes) > 1
-    seen_gameweeks = set()
-    
-    for node in plan_nodes:
-        # Extract gameweek (e.g., "GW17")
-        gw_elem = node.find(
-            "p", class_=lambda x: bool(x and "text-lg" in x and "font-light" in x)
+def parse_results_data(data: dict) -> SolveResults:
+    plans = [
+        GameweekPlan(
+            gameweek=g.get("gameweek") or "?",
+            points=g.get("points"),
+            low=g.get("low"),
+            high=g.get("high"),
+            bank=g.get("bank", ""),
+            free_transfers=g.get("free_transfers", ""),
+            transfers=[Transfer(t.get("out") or "?", t.get("in") or "?") for t in g.get("transfers", [])],
+            extra=g.get("extra", []),
         )
-        if not gw_elem:
-            continue
-        gameweek = gw_elem.get_text(strip=True)
-
-        # Extract grade (e.g., "A-", "B+")
-        grade = ""
-        grade_elem = node.find(
-            "span",
-            class_=lambda x: bool(x and "text-2xl" in x and "font-semibold" in x),
-        )
-        if grade_elem:
-            grade = grade_elem.get_text(strip=True)
-
-        # Extract points range
-        points_range = ""
-        points_container = grade_elem.find_parent("span") if grade_elem else None
-        if points_container:
-            # Get text after the grade span (e.g., "60-73 pts")
-            full_text = points_container.get_text(strip=True)
-            # Remove the grade prefix
-            points_range = full_text.replace(grade, "").strip()
-
-        # Extract transfers used and bank
-        transfers_used = ""
-        bank = ""
-        info_ps = node.find_all("p", {"class": "flex"})
-        for p in info_ps:
-            parent_div = p.find_parent(
-                "div", class_=lambda x: bool(x and "flex" in x and "gap-2" in x)
-            )
-            if not parent_div:
-                continue
-            text = p.get_text(strip=True)
-            svg = p.find("svg")
-            if svg:
-                aria_label = svg.get("aria-label", "")
-                if aria_label == "Transfers":
-                    transfers_used = text
-                elif aria_label == "Bank":
-                    bank = text
-
-        # Extract transfer recommendations (OUT -> IN)
-        transfers = []
-        transfer_div = node.find("div", class_=lambda x: bool(x and "max-w-22" in x))
-        if transfer_div:
-            # Find OUT players (opacity-50 section)
-            out_div = transfer_div.find(
-                "div", class_=lambda x: bool(x and "opacity-50" in x)
-            )
-            out_players = []
-            if out_div:
-                for p in out_div.find_all("p"):
-                    out_players.append(p.get_text(strip=True))
-
-            # Find IN players (after the arrow, text-base section)
-            in_div = None
-            arrow = transfer_div.find(
-                "svg", class_=lambda x: bool(x and "arrow-down" in x)
-            )
-            if arrow:
-                in_div = arrow.find_next_sibling("div")
-            if in_div:
-                in_players = []
-                for p in in_div.find_all("p"):
-                    in_players.append(p.get_text(strip=True))
-
-                # Match OUT and IN players
-                for out_p, in_p in zip(out_players, in_players):
-                    transfers.append(Transfer(out_player=out_p, in_player=in_p))
-
-        # When multiple paths exist, only keep first occurrence of each gameweek
-        # to avoid showing all path variations
-        if multiple_paths and gameweek in seen_gameweeks:
-            continue
-        seen_gameweeks.add(gameweek)
-        
-        plan = GameweekPlan(
-            gameweek=gameweek,
-            grade=grade,
-            points_range=points_range,
-            transfers_used=transfers_used,
-            bank=bank,
-            transfers=transfers,
-        )
-        gameweek_plans.append(plan)
-
-    # Sort by gameweek number
-    def gw_sort_key(plan: GameweekPlan) -> int:
-        match = re.search(r"\d+", plan.gameweek)
-        return int(match.group()) if match else 0
-
-    gameweek_plans.sort(key=gw_sort_key)
-
+        for g in data.get("gameweeks", [])
+    ]
+    ev = data.get("evaluation") or {}
+    draft = data.get("draft") or {}
+    saved = data.get("saved") or []
+    total_transfers = draft.get("transfers")  # from the PLANS table
+    if total_transfers is None:
+        total_transfers = sum(len(p.transfers) for p in plans)
+    settings = data.get("settings") or {}
     return SolveResults(
-        total_points=total_points,
-        total_transfers=total_transfers,
-        final_bank=final_bank,
-        gameweek_plans=gameweek_plans,
-        multiple_paths=multiple_paths,
-        num_paths=len(eval_nodes),
+        total_points=ev.get("points") or draft.get("points") or 0.0,
+        total_transfers=int(total_transfers),
+        final_bank=ev.get("bank", ""),
+        gameweek_plans=plans,
+        settings=settings,
+        preset=settings.get("preset", ""),
+        risk=draft.get("risk", ""),
+        current_plan_points=saved[0].get("points") if saved else None,
+        created=data.get("created", ""),
     )
 
 
 def parse_results_file(file_path: Path) -> SolveResults:
-    """Parse a saved results HTML file.
-
-    Args:
-        file_path: Path to the HTML file.
-
-    Returns:
-        SolveResults object containing all parsed data.
-    """
-    with open(file_path, "r", encoding="utf-8") as f:
-        html_content = f.read()
-    return parse_results_html(html_content)
+    return parse_results_data(json.loads(Path(file_path).read_text(encoding="utf-8")))
 
 
-def format_results_text(results: SolveResults, settings: dict | None = None) -> str:
-    """Format results as human-readable text for email/display.
+def settings_line(s: dict, preset: str = "") -> str:
+    parts = []
+    if s.get("horizon_weeks") is not None:
+        parts.append(f"horizon {s['horizon_weeks']} GWs")
+    if preset:
+        parts.append(f"preset {preset}")
+    if s.get("decision_disruption_probability") is not None:
+        parts.append(f"disruption {s['decision_disruption_probability']:.0%}")
+    if s.get("risk_preference") is not None:
+        parts.append(f"risk {s['risk_preference']:+.2f}")
+    return ", ".join(parts)
 
-    Args:
-        results: Parsed solve results.
-        settings: Optional settings dict with actual values used. If None, loads from file.
 
-    Returns:
-        Formatted text string.
-    """
-    if settings is None:
-        settings = load_solver_settings(verbose=False)
-
-    lines = []
-    lines.append("=" * 50)
-    lines.append("SOLIO OPTIMIZATION RESULTS")
-    lines.append("=" * 50)
+def format_results_text(results: SolveResults) -> str:
+    lines = ["=" * 50, "SOLIO OPTIMISATION RESULTS", "=" * 50, ""]
+    lines.append(f"Projected points ({results.gw_span}): {results.total_points}")
+    if results.gain is not None:
+        lines.append(f"Your current plan: {results.current_plan_points} ({results.gain:+.1f} with this plan)")
+    lines.append(f"Transfers: {results.total_transfers}   Bank at the end: {results.final_bank}")
+    if results.risk:
+        lines.append(f"Uncertainty: {results.risk} pts")
+    lines.append(f"Settings: {settings_line(results.settings, results.preset)}")
     lines.append("")
-    
-    # Add note if multiple paths were found
-    if results.multiple_paths:
-        lines.append(f"NOTE: {results.num_paths} solution paths detected in HTML snapshot.")
-        lines.append(f"Best path shown: {results.total_points} pts. Immediate GW below.")
-        lines.append("Saved HTML file shows the full interactive visualization.")
-        lines.append("")
-    
-    lines.append(f"Total Projected Points: {results.total_points}")
-    lines.append(f"Total Transfers: {results.total_transfers}")
-    #lines.append(f"Final Bank: {results.final_bank}m")
-    lines.append(f"Horizon: {settings.get('horizon_weeks', 'N/A')} GWs")
-    lines.append(f"Decision Disruption: {settings.get('decision_disruption_probability', 'N/A'):.0%}")
-    lines.append("")
-
-    for plan in results.gameweek_plans:
-        lines.append("-" * 40)
-        lines.append(f"{plan.gameweek}: {plan.grade} ({plan.points_range})")
-        lines.append(f"  Transfers: {plan.transfers_used} | Bank: {plan.bank}m")
-
-        if plan.transfers:
-            lines.append("  Recommended moves:")
-            for t in plan.transfers:
-                lines.append(f"    - {t.out_player} -> {t.in_player}")
-        else:
-            lines.append("  No transfers this week")
-        lines.append("")
-
-  #  lines.append("-" * 50)
+    for p in results.gameweek_plans:
+        head = f"{p.gameweek}: {p.points} pts"
+        if p.points_range:
+            head += f" (range {p.points_range})"
+        lines.append(head)
+        info = f"  Transfers {p.free_transfers or '-'} | Bank {p.bank or '-'}"
+        if p.extra:
+            info += " | " + ", ".join(p.extra)
+        lines.append(info)
+        for t in p.transfers:
+            lines.append(f"    {t.out_player} -> {t.in_player}")
     return "\n".join(lines)
 
 
-def main():
-    """Parse the most recent results file and print summary."""
+def latest_results_file() -> Path | None:
     from .config import OUTPUT_DIR
 
-    # Find most recent results file
-    result_files = list(OUTPUT_DIR.glob("results_*.html"))
-    if not result_files:
-        print("No results files found in output directory.")
+    files = sorted(OUTPUT_DIR.glob("results_*.json"), key=lambda f: f.stat().st_mtime)
+    return files[-1] if files else None
+
+
+def main():
+    """`solio-parse`: print the most recent saved result."""
+    f = latest_results_file()
+    if not f:
+        print("No results_*.json files in the output folder yet.")
         return
-
-    latest_file = max(result_files, key=lambda f: f.stat().st_mtime)
-    print(f"Parsing: {latest_file}")
-    print()
-
-    results = parse_results_file(latest_file)
-    print(format_results_text(results))
+    print(f"Parsing: {f}\n")
+    print(format_results_text(parse_results_file(f)))
 
 
 if __name__ == "__main__":
