@@ -78,7 +78,9 @@ def parse_results_data(data: dict) -> SolveResults:
     return SolveResults(
         total_points=ev.get("points") or draft.get("points") or 0.0,
         total_transfers=int(total_transfers),
-        final_bank=ev.get("bank", ""),
+        # The end box's "£" figure is NOT the bank (showed £0.0 while every GW box said £0.6):
+        # use the last gameweek's bank.
+        final_bank=(plans[-1].bank if plans and plans[-1].bank else ev.get("bank", "")),
         gameweek_plans=plans,
         settings=settings,
         preset=settings.get("preset", ""),
