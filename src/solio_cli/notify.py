@@ -9,7 +9,6 @@ import os
 import time
 import urllib.request
 
-from .config import SOLIO_URL
 from .parser import SolveResults, settings_line
 
 MAX_BYTES = 4000  # ntfy turns longer messages into attachments
@@ -83,4 +82,5 @@ def format_results_ntfy(results: SolveResults) -> tuple[str, str]:
 
 def send_results_ntfy(results: SolveResults) -> None:
     title, body = format_results_ntfy(results)
-    send_ntfy(title, body, tags="soccer", click=SOLIO_URL)  # tag "soccer" = ⚽ before the title
+    # No click action: tapping then behaves like other notifications (open / copy the text).
+    send_ntfy(title, body, tags="soccer")  # tag "soccer" = ⚽ before the title

@@ -28,7 +28,7 @@ Gibbs-White → Wirtz
 ⚙️ horizon 12 GWs, preset Safe, disruption 75%, risk +0.00
 ```
 
-Tapping the notification opens Solio. Nothing is changed on your Solio account: the solver's
+Nothing is changed on your Solio account: the solver's
 result is only a draft, and drafts disappear when the page reloads.
 
 ## Requirements
