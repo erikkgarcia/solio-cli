@@ -15,17 +15,17 @@ MAX_BYTES = 4000  # ntfy turns longer messages into attachments
 PRIORITIES = {"min": 1, "low": 2, "default": 3, "high": 4, "max": 5, "urgent": 5}
 
 
-def _ntfy_target() -> tuple[str, str]:
+def _ntfy_target() -> tuple[str, str, str | None]:
     url = os.environ.get("NTFY_URL") or "https://ntfy.sh"
     topic = os.environ.get("NTFY_TOPIC")
     if not topic:
         raise ValueError("ntfy not configured: set NTFY_TOPIC (and optionally NTFY_URL) in .env")
-    return url.rstrip("/"), topic
+    return url.rstrip("/"), topic, os.environ.get("NTFY_TOKEN") or None
 
 
 def send_ntfy(title: str, message: str, priority: str = "default", tags: str = "",
               click: str | None = None) -> None:
-    url, topic = _ntfy_target()
+    url, topic, token = _ntfy_target()
     if len(message.encode("utf-8")) > MAX_BYTES:
         message = message.encode("utf-8")[: MAX_BYTES - 3].decode("utf-8", "ignore") + "..."
     # JSON publishing keeps UTF-8 (æøå, dashes) intact in the title too.
@@ -39,7 +39,8 @@ def send_ntfy(title: str, message: str, priority: str = "default", tags: str = "
     for attempt in range(3):
         try:
             req = urllib.request.Request(url, data=data, method="POST",
-                                         headers={"Content-Type": "application/json"})
+                                         headers={"Content-Type": "application/json",
+                                                  **({"Authorization": f"Bearer {token}"} if token else {})})
             with urllib.request.urlopen(req, timeout=20) as r:
                 if 200 <= r.status < 300:
                     print("Notification sent (ntfy).")
