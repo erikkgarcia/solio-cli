@@ -25,8 +25,8 @@ Gibbs-White → Saka
 
 ...
 
-📊 765 pts over GW17–28 (±46.0)
-💰 Bank at the end £0.3
+📊 765 pts over GW17–28 (±45.9)
+💰 Bank at the end £0.5
 ⚙️ horizon 12 GWs, preset Safe, disruption 75%, risk +0.00
 ```
 
