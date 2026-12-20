@@ -56,28 +56,21 @@ def format_results_ntfy(results: SolveResults) -> tuple[str, str]:
     title = f"FPL {span}: {results.total_transfers} transfers · {results.total_points} pts"
 
     blocks = []
-    moves = [p for p in results.gameweek_plans if p.transfers]
-    for p in moves:
+    for p in results.gameweek_plans:  # every gameweek, also the ones where you roll
         ft = f"  ·  {p.free_transfers} FT" if p.free_transfers else ""
         itb = f"  ·  {p.bank.lstrip('£')} ITB" if p.bank else ""
         lines = [f"📅 {p.gameweek}{ft}  ·  {p.points} pts{itb}"]
-        lines += [f"{t.out_player} → {t.in_player}" for t in p.transfers]
+        lines += [f"{t.out_player} → {t.in_player}" for t in p.transfers] or ["🔁 Roll"]
         if p.extra:
             lines.append("🃏 " + ", ".join(p.extra))
         blocks.append("\n".join(lines))
-    if not moves:
-        blocks.append("🔁 No transfers: roll every week.")
-    else:
-        rolls = [p.gameweek for p in results.gameweek_plans if not p.transfers]
-        if rolls:
-            blocks.append("🔁 Roll: GW " + ", ".join(g.replace("GW", "") for g in rolls))
 
     summary = [f"📊 {results.total_points} pts over {span}" + (f" ({results.risk})" if results.risk else ""),
                f"💰 Bank at the end {results.final_bank}",
                f"⚙️ {settings_line(results.settings, results.preset)}"]
     blocks.append("\n".join(summary))
     # A line with only a zero-width space: ntfy strips leading blank lines, this keeps a gap under the title.
-    return title, "\u200b\n" + "\n\n\n".join(blocks)
+    return title, "\u200b\n" + "\n\n".join(blocks)
 
 
 def send_results_ntfy(results: SolveResults) -> None:

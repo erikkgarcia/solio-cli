@@ -8,23 +8,25 @@ It opens Solio in a headless Chromium with your saved login, applies your solver
 **Optimise**, reads the plan, and sends a notification like this:
 
 ```
-⚽ FPL GW16–27: 9 transfers · 762.6 pts
+⚽ FPL GW17–28: 8 transfers · 765 pts
 
-📅 GW16  ·  2/2 FT  ·  68.9 pts  ·  0.1 ITB
-Dubravka → Raya
-Schade → Ødegaard
+📅 GW17  ·  0/1 FT  ·  59 pts  ·  0.8 ITB
+🔁 Roll
 
+📅 GW18  ·  0/2 FT  ·  59.7 pts  ·  0.8 ITB
+🔁 Roll
 
-📅 GW21  ·  1/5 FT  ·  62.6 pts  ·  0.0 ITB
-Gibbs-White → Wirtz
+📅 GW19  ·  1/3 FT  ·  64.9 pts  ·  0.5 ITB
+Rogers → Wirtz
+
+📅 GW21  ·  2/4 FT  ·  62.2 pts  ·  0.3 ITB
+Tavernier → Iwobi
+Gibbs-White → Saka
 
 ...
 
-🔁 Roll: GW 17, 18, 19, 20, 23, 26, 27
-
-
-📊 762.6 pts over GW16–27 (±46.2)
-💰 Bank at the end £0.6
+📊 765 pts over GW17–28 (±46.0)
+💰 Bank at the end £0.3
 ⚙️ horizon 12 GWs, preset Safe, disruption 75%, risk +0.00
 ```
 
