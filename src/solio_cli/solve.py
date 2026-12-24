@@ -21,6 +21,7 @@ from typing import Any
 
 from playwright.sync_api import Locator, Page
 
+from . import base_team
 from .config import DEBUG_DIR, OUTPUT_DIR
 
 PRESETS = ["default", "high risk", "low risk", "optimistic", "safe"]
@@ -259,13 +260,27 @@ def extract_results(page: Page) -> dict[str, Any]:
     return data
 
 
-def run_solve_on_page(page: Page, settings: dict[str, Any]) -> dict[str, Any]:
-    """Apply settings, optimise, read the result and save it. Page must be open and logged in."""
+def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Apply settings, optimise, read the result and save it. Page must be open and logged in.
+
+    team = your current FPL team (see base_team.py); it is entered in Solio first.
+    """
     try:
+        if team and not base_team.sync_base_team(page, team):
+            team = None
+        chip = (team or {}).get("chip")
         used = apply_settings(page, settings)
-        click_optimise(page)
+        if chip:
+            base_team.choose_chip(page, chip, team["gameweek"])
+            base_team.chip_plan_button(page).click()
+        else:
+            click_optimise(page)
         wait_for_completion(page, int(settings.get("timeout", 600)))
         data = extract_results(page)
+        if chip in ("WC", "FH"):  # the plan tree only says "8/15" for these weeks
+            squad = base_team.read_chip_squad(page, team["gameweek"], chip)
+            data["gameweeks"][0]["transfers"] = base_team.chip_transfers(squad, team)
+        data["base_team"] = base_team.signature(team)
     except Exception:
         _screenshot(page, "solve_error")
         raise

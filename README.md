@@ -30,8 +30,8 @@ Gibbs-White → Saka
 ⚙️ horizon 12 GWs, preset Safe, disruption 75%, risk +0.00
 ```
 
-Nothing is changed on your Solio account: the solver's
-result is only a draft, and drafts disappear when the page reloads.
+The solver's result is only a draft, and drafts disappear when the page reloads. Nothing is changed on
+your Solio account, unless you use the optional [team file](#your-current-fpl-team-optional).
 
 ## Requirements
 
@@ -104,6 +104,18 @@ risk_preference: 0.0                   # -1 cautious .. 0 balanced .. 1 aggressi
 A preset is applied first; the slider values are then set on top of it. Leave a slider value out
 (or use `--preset` on the command line without `--ddp`/`--risk`) to keep the preset's own value.
 
+## Your current FPL team (optional)
+
+Solio plans from your squad at the last deadline. To include transfers made since then, set
+`SOLIO_TEAM_FILE=/path/to/team.json` in `.env` and let another program write that file (format: docstring of
+`src/solio_cli/base_team.py`). Before a run, `solio` then:
+
+- enters the squad, purchase prices, bank and free transfers as the **base team in your Solio account**, once per
+  new `synced_at`, and checks it after reloading. If that fails, Solio's own version is restored and you get an
+  alert instead of a plan.
+- plans with the chip you have active this gameweek. On a **free hit** the base team is left alone, because
+  your old squad comes back.
+
 ## Scheduled runs
 
 `scripts/setup_scheduled.sh` installs systemd user timers (default 10:00 and 18:00 every day) and
@@ -146,6 +158,7 @@ selectors to update are all in `solve.py` and `login.py`.
 src/solio_cli/
   main.py       # the `solio` command
   login.py      # login check, `solio-login`
+  base_team.py  # optional: enters your current FPL team, plans around an active chip
   solve.py      # drives the Solio page, reads the result
   parser.py     # result data + text summary
   notify.py     # ntfy notification

@@ -5,6 +5,7 @@ import sys
 
 from dotenv import load_dotenv
 
+from .base_team import BaseTeamError, load_team
 from .browser import create_browser_context
 from .notify import send_ntfy, send_results_ntfy
 from .login import NotLoggedIn, open_solio
@@ -61,11 +62,16 @@ def main() -> int:
         try:
             page = context.pages[0] if context.pages else context.new_page()
             open_solio(page)
-            results_file = run_solve_on_page(page, settings)["output_file"]
+            results_file = run_solve_on_page(page, settings, load_team())["output_file"]
         except NotLoggedIn as e:
             print(f"\nERROR: {e}")
             _alert("login expired", str(e), notify)
             return 2
+        except BaseTeamError as e:
+            print(f"\nERROR: {e}")
+            _alert("your FPL team was not entered", f"{e}.\n\nNo plan this time, because it would be for the wrong "
+                   "team. Check the base team in Solio, or enter your transfers there by hand.", notify)
+            return 1
         except Exception as e:
             print(f"\nERROR: {type(e).__name__}: {e}")
             _alert("run failed", f"The Solio run failed:\n{type(e).__name__}: {e}\n\n"
