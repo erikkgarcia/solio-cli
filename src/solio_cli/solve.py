@@ -260,6 +260,20 @@ def extract_results(page: Page) -> dict[str, Any]:
     return data
 
 
+def save_projections(page: Page, stamp: str) -> None:
+    """Download Solio's points projections (CSV). Extra: a failure never stops the run."""
+    try:
+        page.get_by_role("tab", name=re.compile("projections", re.I)).first.click()
+        button = page.get_by_role("button", name=re.compile("download points projections", re.I)).first
+        with page.expect_download(timeout=30000) as download:
+            button.click()
+        file = OUTPUT_DIR / f"projections_{stamp}.csv"
+        download.value.save_as(str(file))
+        print(f"Projections saved: {file}")
+    except Exception as e:
+        print(f"(Projections not saved: {type(e).__name__})")
+
+
 def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any] | None = None) -> dict[str, Any]:
     """Apply settings, optimise, read the result and save it. Page must be open and logged in.
 
@@ -301,4 +315,6 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
     except Exception:
         pass
     print(f"Results saved: {json_file}")
+    if settings.get("save_projections"):
+        save_projections(page, stamp)
     return {"output_file": json_file, "data": data}

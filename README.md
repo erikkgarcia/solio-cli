@@ -135,6 +135,7 @@ login, site changed) arrive as ntfy alerts.
 | Path | What |
 |---|---|
 | `output/results_<time>.json` | The plan as data (gameweeks, transfers, points, bank, settings) |
+| `output/projections_<time>.csv` | Solio's expected minutes and points per player (only with `save_projections: true`) |
 | `output/results_<time>.html` / `.png` | Snapshot of the Solio page after the solve |
 | `debug/solve_error_<time>.png` | Screenshot when a run fails |
 | `logs/` | Scheduled run logs |

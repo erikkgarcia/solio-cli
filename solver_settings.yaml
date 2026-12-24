@@ -17,3 +17,5 @@ decision_disruption_probability: 0.75
 # Risk preference, -1.0 (cautious) .. 0 (balanced) .. 1.0 (aggressive).
 risk_preference: 0.0
 
+# Also keep Solio's points projections (CSV) in output/.
+save_projections: true
