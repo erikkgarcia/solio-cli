@@ -84,6 +84,7 @@ uv run solio --risk -0.5         # -1 cautious .. 1 aggressive
 
 uv run solio-parse               # print the most recent saved result
 uv run solio-settings            # show the settings file
+uv run solio-chips               # let Solio make and compare chip plans (a few minutes, only drafts)
 ```
 
 `scripts/solio-run` is a small wrapper so `solio` can be run from any folder (symlink it into
