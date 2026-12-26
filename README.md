@@ -121,7 +121,7 @@ uv run solio-whatif --show "..."                    # only show the combinations
 - Afterwards it checks whether the move now changes if a scenario were certain (`--no-checks` skips that).
 - Branches are saved in **your Solio account** while it runs, then removed, and the plan is compared with how it was. If it is interrupted, the
   next run cleans up (or `--clean`). If your plan already has branches, nothing is changed.
-- 8 branches take about 7 minutes, plus 2-3 minutes per check. The maximum is 12 (`--max`).
+- 8 branches take about 7 minutes plus 2-3 minutes per check; 16 take about 18 minutes without checks. The maximum is 16 (`--max`).
 - Something that happens in the coming gameweek itself can't be part of a branch.
 
 ## Your current FPL team (optional)

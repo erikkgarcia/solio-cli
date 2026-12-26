@@ -37,7 +37,7 @@ from .settings import load_solver_settings
 from .solve import SolveError, _screenshot, _set_slider, apply_settings, click_optimise, open_optimise_tab, wait_for_completion
 
 STATE_FILE = OUTPUT_DIR / "whatif_state.json"
-MAX_BRANCHES = 12
+MAX_BRANCHES = 16
 LAST_GW = 38
 
 
