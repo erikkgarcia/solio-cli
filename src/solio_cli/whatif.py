@@ -7,6 +7,8 @@ Give one or more uncertainties; all combinations become branches in Solio, solve
   solio-whatif --show "..."                          # only show the branches and how likely they are
 
 A player's club can be added when a name is not unique: "Wilson (Fulham) out GW18-20: 25%".
+Other ways to write it work too, like "gross injured gw19 to 22 15%" or "Man United worse: 30%" (20% weaker unless you say how much).
+Names are checked against the player list saved by the last `solio` run.
 
 Branches split in the gameweek where you would find out. The first split is after the coming gameweek, so its transfers are the same in
 every branch: that is the decision to make now. Something that happens in the coming gameweek itself can't be part of a branch.
@@ -23,7 +25,9 @@ import math
 import re
 import sys
 import time
-from datetime import datetime
+import unicodedata
+from datetime import datetime, timedelta
+from difflib import get_close_matches
 from itertools import product
 from typing import Any
 
@@ -46,6 +50,97 @@ class WhatIfError(Exception):
 
 
 # ---------------------------------------------------------------- scenarios -> tree (no browser)
+
+NUMBER = r"(\d+(?:\.\d+)?)"
+WEEK = r"(?:GW|game\s?weeks?|weeks?)\s*(\d{1,2})(?!\d)"
+VERBS = {"out": "out|injured|suspended|banned|missing|unavailable|sidelined|not playing", "back": "back|returns|returning|fit again",
+         "weaker": "weaker|worse", "stronger": "stronger|better"}
+USUAL_CHANGE = 20  # % weaker or stronger when the size is not given
+
+
+def tidy(text: str, players: list[tuple[str, str]] | None = None) -> str:
+    """Rewrite a loosely written uncertainty the way parse() wants it. `players`: every (name, club) in Solio, to check the names."""
+    s = " ".join(re.sub("[\u2010-\u2015\u2212]", "-", text).split())
+    s = re.sub(rf"^(.+?)\s+(?:by\s+)?{NUMBER}\s*%\s+({VERBS['weaker']}|{VERBS['stronger']})\b", r"\1 \3 by \2%", s, flags=re.I)
+    m = re.fullmatch(rf"(.+?)\s+(?:(?:is|are|gets?|comes?)\s+)?({'|'.join(VERBS.values())})\b(.*)", s, re.I)
+    if not m:
+        raise WhatIfError(f"not understood: \"{text}\". Write it like \"Haaland out GW19-22: 15%\", \"Saka back: GW20 60%, GW21 40%\" "
+                          "or \"Man Utd weaker by 20%: 30%\"")
+    who, rest = m[1], m[3].strip()
+    verb = next(k for k, words in VERBS.items() if re.fullmatch(words, m[2], re.I))
+    if verb in ("weaker", "stronger"):
+        team = find_team(who, players)
+        if t := re.fullmatch(rf"(?:by\s+)?{NUMBER}\s*%\s*[:,]?\s*{NUMBER}\s*%?", rest, re.I):
+            return f"{team} {verb} by {t[1]}%: {t[2]}%"
+        if t := re.fullmatch(rf":\s*{NUMBER}\s*%?", rest):
+            return f"{team} {verb} by {USUAL_CHANGE}%: {t[1]}%"
+        raise WhatIfError(f"write how much and how likely, like \"{team} {verb} by 20%: 30%\", not \"{text}\"")
+    who = find_player(who, players)
+    if verb == "out":
+        o = re.fullmatch(rf":?\s*(?:(?:in|for|from)\s+)?{WEEK}(?:\s*(?:-|to)\s*(?:GW\s*)?(\d{{1,2}})(?!\d))?\s*(:?)\s*{NUMBER}\s*(%?)", rest, re.I)
+        if not o or not (o[3] or o[5]):
+            raise WhatIfError(f"write the gameweeks and how likely it is, like \"{who} out GW19-22: 15%\", not \"{text}\"")
+        return f"{who} out GW{o[1]}{'-' + o[2] if o[2] else ''}: {o[4]}%"
+    parts = [re.fullmatch(rf"\s*(?:in\s+)?{WEEK}\s*[:=]?\s*{NUMBER}\s*%?\s*", p, re.I) for p in re.split(r",|;|\band\b", rest.lstrip(": "))]
+    if not all(parts):
+        raise WhatIfError(f"write return weeks like \"{who} back: GW20 60%, GW21 40%\", not \"{text}\"")
+    return f"{who} back: " + ", ".join(f"GW{p[1]} {p[2]}%" for p in parts)
+
+
+def fold(name: str) -> str:
+    """For comparing names: Groß = gross, Ødegaard = odegaard, B.Fernandes = b fernandes."""
+    name = name.casefold().translate(str.maketrans({"ø": "o", "æ": "ae", "œ": "oe", "đ": "d", "ð": "d", "ł": "l", "ı": "i", "þ": "th"}))
+    return "".join(c for c in unicodedata.normalize("NFKD", name) if c.isalnum())
+
+
+def team_code(team: str) -> str | None:
+    known = {fold(k): v for k, v in CODES.items()} | {fold(v): v for v in CODES.values()}
+    return known.get(fold(team))
+
+
+def find_team(team: str, players: list[tuple[str, str]] | None) -> str:
+    names = {team_code(club): club for _, club in players or []}
+    code = team_code(team)
+    if code and (not players or code in names):
+        return names.get(code, team)
+    near = get_close_matches(fold(team), [fold(c) for c in names.values()] or [fold(c) for c in CODES], 1)
+    hint = next((c for c in [*names.values(), *CODES] if near and fold(c) == near[0]), "")
+    raise WhatIfError(f"unknown team: {team}." + (f" Did you mean {hint}?" if hint else ""))
+
+
+def find_player(who: str, players: list[tuple[str, str]] | None) -> str:
+    """The name as Solio writes it, with the club if that was given. Never guesses: a name that is only similar is an error with a hint."""
+    if not players:
+        return who
+    m = re.fullmatch(r"(.+?)\s*\(([^)]+)\)", who)
+    name, club = (m[1], m[2]) if m else (who, "")
+    if club:
+        club = find_team(club, players)
+    same = [p for p in players if fold(p[0]) == fold(name)]
+    found = [p for p in same if not club or p[1] == club]
+    if len(found) == 1:
+        return f"{found[0][0]} ({club})" if club else found[0][0]
+    if same:
+        options = " or ".join(f"{n} ({c})" for n, c in same)
+        raise WhatIfError(f"no {name} at {club}. Did you mean {options}?" if club else f"more than one player is called {name}. Write {options}")
+    names: dict[str, list[str]] = {}
+    for n, c in players:
+        names.setdefault(fold(n), []).append(f"{n} ({c})")
+    words = [fold(w) for w in name.split() if len(fold(w)) > 3]
+    near = [n for n in names if any(n.endswith(w) for w in words)] + get_close_matches(fold(name), names, 3, 0.7)
+    hints = [x for n in dict.fromkeys(near) for x in names[n]][:3]
+    raise WhatIfError(f"no player called {name} in Solio." + (f" Did you mean {' or '.join(hints)}?" if hints else ""))
+
+
+def saved_players(now: datetime | None = None) -> list[tuple[str, str]] | None:
+    """Every (name, club) from the newest saved projections, or None if there are none from the last week."""
+    file = max(OUTPUT_DIR.glob("projections_2*.csv"), default=None)
+    if not file or datetime.fromtimestamp(file.stat().st_mtime) < (now or datetime.now()) - timedelta(days=7):
+        return None
+    with open(file, encoding="utf-8-sig", newline="") as f:
+        players = [(r["Name"], r["Team"]) for r in csv.DictReader(f)]
+    return players if len(players) > 100 else None
+
 
 def parse(text: str) -> dict[str, Any]:
     """One uncertainty: {"text", "options": [{"label", "chance", "kind", ...}]}, chances adding up to 1."""
@@ -276,7 +371,8 @@ def open_player(page: Page, name: str, club: str | None) -> None:
           let p = document.querySelector('button[aria-label="Close player details"]');
           while (p && !/EO \d/.test(p.innerText)) p = p.parentElement;
           return [(p?.innerText || '').trim().split('\n')[0].trim(), [...(p?.querySelectorAll('img') || [])].map(i => i.alt)]; }""")
-        if title.casefold() == name.casefold() and (not club or any(club.casefold() in c.casefold() for c in clubs)):
+        own = next((c for c in clubs if c != title), "")  # the pictures: the player, his club, then the clubs he will play against
+        if title.casefold() == name.casefold() and (not club or club.casefold() in own.casefold()):
             tab = page.get_by_role("tab", name=re.compile("edit projections", re.I)).first
             tab.click()
             page.wait_for_timeout(600)
@@ -322,7 +418,9 @@ def edit_player(page: Page, name: str, club: str | None, weeks: dict[int, str]) 
 CODES = {"arsenal": "ARS", "aston villa": "AVL", "brighton": "BHA", "bournemouth": "BOU", "brentford": "BRE", "burnley": "BUR", "chelsea": "CHE",
          "coventry": "COV", "crystal palace": "CRY", "everton": "EVE", "fulham": "FUL", "hull": "HUL", "hull city": "HUL", "ipswich": "IPS",
          "leeds": "LEE", "leeds united": "LEE", "leicester": "LEI", "liverpool": "LIV", "man city": "MCI", "man utd": "MUN", "newcastle": "NEW",
-         "nott'm forest": "NFO", "southampton": "SOU", "spurs": "TOT", "tottenham": "TOT", "sunderland": "SUN", "west ham": "WHU", "wolves": "WOL"}
+         "nott'm forest": "NFO", "southampton": "SOU", "spurs": "TOT", "tottenham": "TOT", "tottenham hotspur": "TOT", "sunderland": "SUN", "west ham": "WHU", "wolves": "WOL",
+         "manchester city": "MCI", "manchester united": "MUN", "man united": "MUN", "nottingham forest": "NFO", "nottm forest": "NFO", "forest": "NFO",
+         "villa": "AVL", "newcastle united": "NEW", "west ham united": "WHU", "leicester city": "LEI", "ipswich town": "IPS", "coventry city": "COV"}
 
 
 def team_strengths(page: Page) -> dict[str, tuple[float, float]]:
@@ -335,7 +433,7 @@ def team_strengths(page: Page) -> dict[str, tuple[float, float]]:
 
 def edit_team(page: Page, team: str, change: float) -> None:
     strengths = team_strengths(page)
-    code = CODES.get(team.casefold().replace("’", "'"), team.upper())
+    code = team_code(team) or team.upper()
     if code not in strengths:
         raise WhatIfError(f"unknown team: {team}")
     goals, conceded = strengths[code]
@@ -389,9 +487,10 @@ def build(page: Page, node: str, tree: dict[str, Any]) -> None:
 def wrong_minutes(rows: list[dict[str, str]], what: dict[tuple, Any]) -> list[str]:
     """Compare Solio's expected minutes in a branch with what the branch should have."""
     wrong = []
-    for (gw, kind, name, _), value in what.items():
+    for (gw, kind, name, club), value in what.items():
         if kind == "player":
-            minutes = [float(r[f"{gw}_xMins"]) for r in rows if r["Name"].casefold() == name.casefold() and r.get(f"{gw}_xMins")]
+            minutes = [float(r[f"{gw}_xMins"]) for r in rows if r["Name"].casefold() == name.casefold() and r.get(f"{gw}_xMins")
+                       and (not club or club.casefold() in r["Team"].casefold())]
             if minutes and not any(m < 1 if value == "out" else m > 30 for m in minutes):
                 wrong.append(f"{name} GW{gw}")
     return wrong
@@ -601,6 +700,8 @@ def move_text(moves: list) -> str:
 
 
 def show(uncertainties: list[dict[str, Any]], leaves: list[dict[str, Any]]) -> None:
+    for u in uncertainties:
+        print(f"Scenario: {u['text']}")
     print(f"\n{len(leaves)} branches:")
     for leaf in leaves:
         print(f"  {leaf['chance']:6.1%}  " + " + ".join(leaf["labels"]))
@@ -617,7 +718,8 @@ def main() -> int:
     ap.add_argument("--clean", action="store_true", help="only remove branches left by an interrupted run")
     args = ap.parse_args()
     try:
-        uncertainties = [parse(s) for s in args.scenarios]
+        players = saved_players()
+        uncertainties = [parse(tidy(s, players)) for s in args.scenarios]
         if not uncertainties and not args.clean:
             ap.error("give at least one uncertainty")
         if args.show:

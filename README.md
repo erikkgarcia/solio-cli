@@ -117,6 +117,8 @@ uv run solio-whatif "Man Utd weaker by 20%: 30%"    # scores 20% less, concedes 
 uv run solio-whatif --show "..."                    # only show the combinations
 ```
 
+- Looser wording works too: `gross injured gw19 to 22 15%`, `Man United worse: 30%` (20% weaker unless you say how much). Names are checked against
+  the player list from your last `solio` run (`save_projections`); a misspelled name gives a suggestion, never a guess.
 - All combinations are made (8 in the first example), weighted by how likely they are. Branches split in the gameweek where you would find out.
 - Afterwards it checks whether the move now changes if a scenario were certain (`--no-checks` skips that).
 - Branches are saved in **your Solio account** while it runs, then removed, and the plan is compared with how it was. If it is interrupted, the
