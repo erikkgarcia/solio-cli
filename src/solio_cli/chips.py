@@ -21,6 +21,7 @@ from .config import OUTPUT_DIR
 from .login import open_solio
 from .main import _alert
 from .settings import load_solver_settings
+from .whatif import clean_up
 from .solve import EXTRACT_JS, SolveError, _screenshot, apply_settings
 
 ROWS_JS = r"""
@@ -105,6 +106,7 @@ def wait_for_plans(page: Page, count: int, timeout_s: int) -> None:
 
 
 def run(page: Page, settings: dict[str, Any], chips: list[str], first: int, last: int, wanted: int) -> dict[str, Any]:
+    clean_up(page)  # normally nothing: branches left by an interrupted `solio-whatif`
     apply_settings(page, settings)
     set_eligible(page, chips, first, last)
     count = generate(page, wanted)

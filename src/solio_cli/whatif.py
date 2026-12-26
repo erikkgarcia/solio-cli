@@ -1,0 +1,662 @@
+"""`solio-whatif`: what is the best move now, when the future can go several ways?
+
+Give one or more uncertainties; all combinations become branches in Solio, solved together:
+
+  solio-whatif "Haaland out GW18-22: 15%" "Saka back: GW20 20%, GW21 40%, GW22 25%, GW23 15%"
+  solio-whatif "Man Utd weaker by 20%: 30%"          # scores 20% less and concedes 20% more; or "stronger by"
+  solio-whatif --show "..."                          # only show the branches and how likely they are
+
+A player's club can be added when a name is not unique: "Wilson (Fulham) out GW18-20: 25%".
+
+Branches split in the gameweek where you would find out. The first split is after the coming gameweek, so its transfers are the same in
+every branch: that is the decision to make now. Something that happens in the coming gameweek itself can't be part of a branch.
+
+Branches are saved in the Solio account while this runs. They are removed afterwards and the plan is compared with how it was. The plan as it
+was is kept in output/whatif_state.json until that is done, so an interrupted run is cleaned up by the next one. If the plan already has
+branches, nothing is done.
+"""
+
+import argparse
+import csv
+import json
+import math
+import re
+import sys
+import time
+from datetime import datetime
+from itertools import product
+from typing import Any
+
+from dotenv import load_dotenv
+from playwright.sync_api import Page
+
+from .browser import create_browser_context
+from .config import OUTPUT_DIR
+from .login import open_solio
+from .settings import load_solver_settings
+from .solve import SolveError, _screenshot, _set_slider, apply_settings, click_optimise, open_optimise_tab, wait_for_completion
+
+STATE_FILE = OUTPUT_DIR / "whatif_state.json"
+MAX_BRANCHES = 12
+LAST_GW = 38
+
+
+class WhatIfError(Exception):
+    """The scenarios can't be built."""
+
+
+# ---------------------------------------------------------------- scenarios -> tree (no browser)
+
+def parse(text: str) -> dict[str, Any]:
+    """One uncertainty: {"text", "options": [{"label", "chance", "kind", ...}]}, chances adding up to 1."""
+    head, sep, tail = text.strip().rpartition(":")
+    if not sep:
+        raise WhatIfError(f"no ':' before the percentage in \"{text}\"")
+    who = r"(?P<who>[^:]+?)(?:\s*\((?P<club>[^)]+)\))?"
+    if m := re.fullmatch(rf"{who}\s+out\s+GW(\d+)(?:\s*-\s*(?:GW)?(\d+))?", head, re.I):
+        first, last = int(m[3]), int(m[4] or m[3])
+        if not 1 <= first <= last <= LAST_GW:
+            raise WhatIfError(f"wrong gameweeks in \"{text}\"")
+        chance = _percent(tail, text)
+        weeks = f"GW{first}" + (f"–{last}" if last > first else "")
+        options = [{"label": f"{m['who']} plays", "chance": 1 - chance, "kind": "none"},
+                   {"label": f"{m['who']} out {weeks}", "chance": chance, "kind": "out", "player": m["who"], "club": m["club"],
+                    "first": first, "last": last}]
+    elif m := re.fullmatch(rf"{who}\s+back", head, re.I):
+        parts = [re.fullmatch(r"\s*GW(\d+)\s+(\d+(?:\.\d+)?)\s*%\s*", p, re.I) for p in tail.split(",")]
+        if not all(parts) or len(parts) < 2:
+            raise WhatIfError(f"write return weeks like \"Saka back: GW20 60%, GW21 40%\", not \"{text}\"")
+        options = [{"label": f"{m['who']} back GW{p[1]}", "chance": float(p[2]) / 100, "kind": "back", "player": m["who"], "club": m["club"],
+                    "gw": int(p[1])} for p in parts]
+        weeks = [o["gw"] for o in options]
+        if len(set(weeks)) != len(weeks) or not all(1 <= w <= LAST_GW for w in weeks):
+            raise WhatIfError(f"wrong gameweeks in \"{text}\"")
+        if any(not o["chance"] for o in options) or abs(sum(o["chance"] for o in options) - 1) > 0.011:
+            raise WhatIfError(f"the percentages must add up to 100 in \"{text}\"")
+        options.sort(key=lambda o: o["gw"])
+    elif m := re.fullmatch(r"(?P<team>[^:]+?)\s+(weaker|stronger)\s+by\s+(\d+(?:\.\d+)?)\s*%", head, re.I):
+        chance, size = _percent(tail, text), float(m[3])
+        if not 1 <= size <= 50:
+            raise WhatIfError(f"use a strength change from 1% to 50% in \"{text}\"")
+        word = m[2].lower()
+        options = [{"label": f"{m['team']} as projected", "chance": 1 - chance, "kind": "none"},
+                   {"label": f"{m['team']} {word} by {size:g}%", "chance": chance, "kind": "team", "team": m["team"],
+                    "change": size / 100 * (-1 if word == "weaker" else 1)}]
+    else:
+        raise WhatIfError(f"not understood: \"{text}\"")
+    return {"text": text.strip(), "options": options}
+
+
+def _percent(text: str, whole: str) -> float:
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*%\s*", text)
+    if not m or not 1 <= float(m[1]) <= 99:
+        raise WhatIfError(f"use a percentage from 1% to 99% in \"{whole}\"")
+    return float(m[1]) / 100
+
+
+def changes(option: dict[str, Any], start: int, end: int) -> dict[tuple, Any]:
+    """What an option changes in Solio: {(gameweek it shows, "player"|"team", who, club): value}. start = first gameweek after the split."""
+    if option["kind"] == "out":
+        return {(gw, "player", option["player"], option["club"]): "out" for gw in range(max(start, option["first"]), min(end, option["last"]) + 1)}
+    if option["kind"] == "back":  # Solio spreads an unsure return over several weeks, so set the weeks after it as well
+        return {(gw, "player", option["player"], option["club"]): "out" if gw < option["gw"] else "full" for gw in range(start, end + 1)}
+    if option["kind"] == "team":
+        return {(start, "team", option["team"], None): option["change"]}
+    return {}
+
+
+def combine(uncertainties: list[dict[str, Any]], start: int, end: int) -> list[dict[str, Any]]:
+    """All combinations: {"labels", "chance", "changes"}."""
+    seen: set[str] = set()
+    for u in uncertainties:
+        who = {(o.get("player") or o.get("team", "")).casefold() for o in u["options"]} - {""}
+        if who & seen:
+            raise WhatIfError(f"{', '.join(who & seen)}: use one line per player or team")
+        seen |= who
+        for o in u["options"]:
+            if o["kind"] != "none" and not changes(o, start, end):
+                raise WhatIfError(f"\"{o['label']}\" changes nothing in GW{start}–{end}, the gameweeks after the coming one")
+    leaves = []
+    for combo in product(*(u["options"] for u in uncertainties)):
+        what: dict[tuple, Any] = {}
+        for o in combo:
+            what |= changes(o, start, end)
+        leaves.append({"labels": [o["label"] for o in combo], "chance": math.prod(o["chance"] for o in combo), "changes": what})
+    return leaves
+
+
+def make_tree(leaves: list[dict[str, Any]], gw: int, end: int, done: frozenset = frozenset()) -> dict[str, Any] | None:
+    """Split the leaves after each gameweek, at the point where they start to differ.
+
+    {"after": gw, "branches": [{"weight", "edits": {...}, "leaves": [labels], "next": tree or None}]}
+    """
+    for after in range(gw, end):
+        groups: dict[tuple, list[dict[str, Any]]] = {}
+        for leaf in leaves:
+            seen = tuple(sorted(((k, v) for k, v in leaf["changes"].items() if k[0] <= after + 1), key=str))
+            groups.setdefault(seen, []).append(leaf)
+        shared = _shared(leaves, done)
+        if len(groups) == 1 and not any(k[0] == after + 1 for k in shared):
+            continue
+        total = sum(leaf["chance"] for leaf in leaves)
+        branches = []
+        for group in groups.values():
+            edits = _shared(group, done)
+            branches.append({"weight": sum(leaf["chance"] for leaf in group) / total, "edits": edits, "leaves": [leaf["labels"] for leaf in group],
+                             "next": make_tree(group, after + 1, end, done | edits.keys())})
+        return {"after": after, "branches": branches}
+    return None
+
+
+def _shared(leaves: list[dict[str, Any]], done: frozenset) -> dict[tuple, Any]:
+    first = leaves[0]["changes"]
+    return {k: v for k, v in first.items() if k not in done and all(leaf["changes"].get(k) == v for leaf in leaves)}
+
+
+# ---------------------------------------------------------------- the plan tree on the page
+
+TREE_JS = r"""
+() => ({
+  nodes: Object.fromEntries([...document.querySelectorAll('.react-flow__node')].map(n => [n.dataset.id,
+    {kind: ([...n.classList].find(c => c.startsWith('react-flow__node-')) || '').slice(17),
+     lines: n.innerText.split('\n').map(x => x.trim()).filter(Boolean)}])),
+  edges: [...document.querySelectorAll('.react-flow__edge')].map(e => (e.getAttribute('aria-label') || '').match(/^Edge from (\S+) to (\S+)$/))
+    .filter(Boolean).map(m => [m[1], m[2]])
+})
+"""
+# The tree can be larger than the window, so nodes are clicked with events instead of the mouse.
+CLICK_JS = r"""
+([id, inner]) => {
+  const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+  const e = node && (inner ? [...node.querySelectorAll('button')].find(b => new RegExp(inner).test(b.innerText.trim()))
+                           : node.querySelector('div.group') || node);
+  if (!e) return false;
+  for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+    e.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, {bubbles: true, cancelable: true, view: window, button: 0}));
+  return true;
+}
+"""
+
+
+def read_tree(page: Page) -> dict[str, Any]:
+    tree = page.evaluate(TREE_JS)
+    # placeholders come and go with the selection: join the gameweeks on both sides of them
+    for i in [i for i, n in tree["nodes"].items() if n["kind"].startswith("placeholder")]:
+        before = [a for a, b in tree["edges"] if b == i]
+        tree["edges"] += [[a, b] for a in before for b in _children(tree, i)]
+        tree["edges"] = [e for e in tree["edges"] if i not in e]
+        del tree["nodes"][i]
+    return tree
+
+
+def _children(tree: dict[str, Any], node: str) -> list[str]:
+    return [b for a, b in tree["edges"] if a == node]
+
+
+def _gw(node: dict[str, Any]) -> int | None:
+    found = [int(x[2:]) for x in node["lines"] if re.fullmatch(r"GW\d+", x)]
+    return found[0] if node["kind"] == "planNode" and found else None
+
+
+def _click(page: Page, node: str, inner: str | None = None) -> None:
+    if not page.evaluate(CLICK_JS, [node, inner]):
+        raise WhatIfError("a gameweek or branch disappeared from Solio's plan")
+    page.wait_for_timeout(700)
+
+
+def shape(tree: dict[str, Any]) -> dict[str, Any]:
+    """The parts of the plan that must be the same afterwards (points move a little every time)."""
+    keep = {i for i, n in tree["nodes"].items() if n["kind"] in ("planNode", "infoNode", "rootNode")}
+    return {"nodes": sorted(keep), "edges": sorted([a, b] for a, b in tree["edges"] if a in keep and b in keep)}
+
+
+def first_plan_node(tree: dict[str, Any]) -> str:
+    """The coming gameweek of a plan without branches."""
+    if any(len(_children(tree, i)) > 1 for i in tree["nodes"]) or sum(n["kind"] == "infoNode" for n in tree["nodes"].values()) > 1:
+        raise WhatIfError("your plan in Solio already has branches or scenarios, so nothing was changed")
+    weeks = {i: _gw(n) for i, n in tree["nodes"].items() if _gw(n)}
+    if not weeks:
+        raise WhatIfError("no gameweeks found in Solio's plan")
+    return min(weeks, key=lambda i: weeks[i])
+
+
+def add_branches(page: Page, node: str, count: int) -> list[str]:
+    before = set(read_tree(page)["nodes"])
+    for n in range(count):
+        _click(page, node)
+        page.locator('[data-id="after-placeholder"]').wait_for(state="attached", timeout=10000)
+        _click(page, "after-placeholder")
+        for _ in range(20):
+            tree = read_tree(page)
+            new = [i for i in _children(tree, node) if tree["nodes"][i]["kind"] == "infoNode" and i not in before]
+            if len(new) > n:
+                break
+            page.wait_for_timeout(500)
+        else:
+            raise WhatIfError("Solio did not add a branch")
+    page.wait_for_timeout(500)
+    return new
+
+
+def set_weight(page: Page, node: str, weight: float) -> None:
+    _click(page, node)  # the percentage is only shown on a selected branch
+    _click(page, node, r"^\d+%$")
+    popup = page.locator('[role="dialog"]').filter(has=page.get_by_role("slider"))
+    popup.last.wait_for(timeout=5000)
+    got = _set_slider(page, popup.last.get_by_role("slider").first, max(0.01, round(weight, 2)))
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    if abs(got - max(0.01, round(weight, 2))) > 0.011:
+        raise WhatIfError("could not set how likely a branch is")
+
+
+def _projections(page: Page, part: str) -> None:
+    page.get_by_role("tab", name=re.compile("^projections$", re.I)).first.click()
+    page.get_by_text(re.compile(f"^{part}$", re.I)).first.click()
+    page.wait_for_timeout(800)
+
+
+def _modifications(page: Page) -> int:
+    return int(re.search(r"\d+", page.get_by_role("button", name=re.compile(r"^\d+ modifications?$")).first.get_attribute("aria-label")).group())
+
+
+def open_player(page: Page, name: str, club: str | None) -> None:
+    search = page.get_by_placeholder(re.compile("^search", re.I)).last
+    search.fill(name)
+    page.wait_for_timeout(1500)
+    table = next(b for b in (c.bounding_box() for c in page.locator("canvas").all()) if b)
+    scale = table["width"] / 772
+    for row in range(5):  # the table is a picture, so open the rows until the right player is shown
+        page.mouse.click(table["x"] + 45 * scale, table["y"] + (36 + 24 * row) * scale)
+        page.wait_for_timeout(900)
+        close = page.get_by_role("button", name="Close player details")
+        if not close.count():
+            continue
+        title, clubs = page.evaluate(r"""() => {
+          let p = document.querySelector('button[aria-label="Close player details"]');
+          while (p && !/EO \d/.test(p.innerText)) p = p.parentElement;
+          return [(p?.innerText || '').trim().split('\n')[0].trim(), [...(p?.querySelectorAll('img') || [])].map(i => i.alt)]; }""")
+        if title.casefold() == name.casefold() and (not club or any(club.casefold() in c.casefold() for c in clubs)):
+            tab = page.get_by_role("tab", name=re.compile("edit projections", re.I)).first
+            tab.click()
+            page.wait_for_timeout(600)
+            sliders = page.get_by_role("button", name=re.compile("edit minutes with sliders", re.I))
+            if sliders.count():
+                sliders.first.click()
+                page.wait_for_timeout(400)
+            return
+    raise WhatIfError(f"player not found in Solio: {name}" + (f" ({club})" if club else ""))
+
+
+MINUTES = ("Plays", re.compile(r"^On at \d+'$"), "Full 90")  # linked: a higher slider pulls the ones above it along
+
+
+def _minutes(page: Page, gw: int) -> list[float]:
+    page.get_by_role("button", name=f"GW{gw}", exact=True).last.click()
+    page.wait_for_timeout(350)
+    return [float(page.get_by_label(label, exact=True).first.input_value()) for label in MINUTES]
+
+
+def edit_player(page: Page, name: str, club: str | None, weeks: dict[int, str]) -> None:
+    open_player(page, name, club)
+    offered = page.get_by_role("button", name=re.compile(r"^GW\d+$")).all_inner_texts()
+    last = max(int(t[2:]) for t in offered)
+    fit = _minutes(page, last) if "full" in weeks.values() else []  # the last week shows his normal minutes
+    if fit and fit[0] < 0.5:
+        raise WhatIfError(f"Solio does not expect {name} to play in GW{last} either, so it is unclear what \"back\" means")
+    for gw, value in sorted(weeks.items()):
+        now = _minutes(page, gw)
+        wanted = [0.0] if value == "out" else fit
+        if all(abs(a - b) < 0.03 for a, b in zip(now, wanted)):
+            continue
+        for label, number in zip(MINUTES, wanted):
+            _set_slider(page, page.get_by_label(label, exact=True).first, number)
+        got = float(page.get_by_label(MINUTES[0], exact=True).first.input_value())
+        if abs(got - wanted[0]) > 0.02:
+            raise WhatIfError(f"could not change the minutes of {name} in GW{gw}")
+    page.get_by_role("button", name="Close player details").first.click()
+    page.wait_for_timeout(300)
+
+
+# Solio's team strength file uses the three-letter codes; codes can be used in a scenario as well.
+CODES = {"arsenal": "ARS", "aston villa": "AVL", "brighton": "BHA", "bournemouth": "BOU", "brentford": "BRE", "burnley": "BUR", "chelsea": "CHE",
+         "coventry": "COV", "crystal palace": "CRY", "everton": "EVE", "fulham": "FUL", "hull": "HUL", "hull city": "HUL", "ipswich": "IPS",
+         "leeds": "LEE", "leeds united": "LEE", "leicester": "LEI", "liverpool": "LIV", "man city": "MCI", "man utd": "MUN", "newcastle": "NEW",
+         "nott'm forest": "NFO", "southampton": "SOU", "spurs": "TOT", "tottenham": "TOT", "sunderland": "SUN", "west ham": "WHU", "wolves": "WOL"}
+
+
+def team_strengths(page: Page) -> dict[str, tuple[float, float]]:
+    """{code: (goals, goals conceded) against an average opponent} for the selected branch."""
+    with page.expect_download(timeout=20000) as download:
+        page.get_by_role("button", name="Download team strengths as CSV").click()
+    rows = open(download.value.path(), encoding="utf-8-sig").read().split("\n")[1:]
+    return {c[0]: (float(c[1]), float(c[2])) for c in (r.strip().split(",") for r in rows) if len(c) == 3}
+
+
+def edit_team(page: Page, team: str, change: float) -> None:
+    strengths = team_strengths(page)
+    code = CODES.get(team.casefold().replace("’", "'"), team.upper())
+    if code not in strengths:
+        raise WhatIfError(f"unknown team: {team}")
+    goals, conceded = strengths[code]
+    wanted = (goals * (1 + change), conceded * (1 - change))
+    page.get_by_role("button", name=re.compile("^import team strengths", re.I)).click()
+    window = page.get_by_role("dialog").last
+    window.get_by_role("button", name=re.compile("^apply team strengths$", re.I)).wait_for(timeout=10000)
+    window.locator('input[type="file"]').set_input_files({"name": "strength.csv", "mimeType": "text/csv", "buffer": (
+        f"Team,Goals,Goals Conceded\n{code},{wanted[0]:.3f},{wanted[1]:.3f}\n").encode()})
+    page.wait_for_timeout(1000)
+    window.get_by_role("button", name=re.compile("^apply team strengths$", re.I)).click()
+    page.wait_for_timeout(1500)
+    now = team_strengths(page)
+    if any(abs(a - b) > 0.01 for a, b in zip(now[code], wanted)) or \
+            any(abs(a - b) > 0.01 for c in strengths if c != code for a, b in zip(now[c], strengths[c])):
+        raise WhatIfError(f"could not change the strength of {team}")
+
+
+def apply_edits(page: Page, node: str, edits: dict[tuple, Any]) -> None:
+    players: dict[tuple, dict[int, str]] = {}
+    for (gw, kind, who, club), value in edits.items():
+        if kind == "player":
+            players.setdefault((who, club), {})[gw] = value
+    _click(page, node)
+    for (who, club), weeks in players.items():
+        _projections(page, "players")
+        edit_player(page, who, club, weeks)
+    for (_, kind, team, _), value in edits.items():
+        if kind == "team":
+            _projections(page, "teams")
+            edit_team(page, team, value)
+
+
+def build(page: Page, node: str, tree: dict[str, Any]) -> None:
+    """Make the branches after gameweek `node`, and fill in tree["branches"][n]["node"/"name"]."""
+    made = add_branches(page, node, len(tree["branches"]))
+    for branch, info in zip(tree["branches"], made):
+        branch["node"], branch["name"] = info, read_tree(page)["nodes"][info]["lines"][-1]
+        if len(made) > 1:
+            set_weight(page, info, branch["weight"])
+        if branch["edits"]:
+            apply_edits(page, info, branch["edits"])
+    for branch in tree["branches"]:
+        if branch["next"]:
+            at, now = branch["node"], read_tree(page)
+            while _gw(now["nodes"][at]) != branch["next"]["after"]:
+                at = _children(now, at)[0]
+            build(page, at, branch["next"])
+
+
+def wrong_minutes(rows: list[dict[str, str]], what: dict[tuple, Any]) -> list[str]:
+    """Compare Solio's expected minutes in a branch with what the branch should have."""
+    wrong = []
+    for (gw, kind, name, _), value in what.items():
+        if kind == "player":
+            minutes = [float(r[f"{gw}_xMins"]) for r in rows if r["Name"].casefold() == name.casefold() and r.get(f"{gw}_xMins")]
+            if minutes and not any(m < 1 if value == "out" else m > 30 for m in minutes):
+                wrong.append(f"{name} GW{gw}")
+    return wrong
+
+
+def verify(page: Page, tree: dict[str, Any], leaves: list[dict[str, Any]]) -> None:
+    """Read the expected minutes back from every branch, so a scenario is never solved with the wrong players missing."""
+    expected = {tuple(leaf["labels"]): leaf["changes"] for leaf in leaves}
+    for branch in tree["branches"]:
+        if branch["next"]:
+            verify(page, branch["next"], leaves)
+            continue
+        _click(page, branch["node"])
+        _projections(page, "players")
+        page.get_by_placeholder(re.compile("^search", re.I)).last.fill("")  # the file only has the players found by the search
+        page.wait_for_timeout(1200)
+        with page.expect_download(timeout=30000) as download:
+            page.get_by_role("button", name=re.compile("download points projections", re.I)).first.click()
+        with open(download.value.path(), encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        wrong = wrong_minutes(rows, expected[tuple(branch["leaves"][0])])
+        if len(rows) < 100 or wrong:
+            raise WhatIfError(f"the branch \"{' + '.join(branch['leaves'][0])}\" is not as asked for: {', '.join(wrong) or 'no players'}")
+
+
+# ---------------------------------------------------------------- putting the plan back
+
+def clean_up(page: Page) -> None:
+    """Remove every branch that was not there before, and check that the plan is the same. Never removes anything from the old plan."""
+    if not STATE_FILE.exists():
+        return
+    old = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    keep = set(old["nodes"])
+    page.reload(wait_until="domcontentloaded")  # drafts disappear
+    page.locator(".react-flow__node-planNode").first.wait_for(timeout=60000)
+    page.wait_for_timeout(3000)
+    open_optimise_tab(page)
+    for _ in range(200):
+        tree = read_tree(page)
+        now = shape(tree)
+        if not keep <= set(now["nodes"]):
+            raise WhatIfError("PART OF YOUR OWN PLAN IS MISSING in Solio after removing the branches; use Undo there or tell me to look")
+        extra = [i for i in now["nodes"] if i not in keep]
+        if not extra:
+            break
+        top = [i for i in extra if any(b == i and a in keep for a, b in tree["edges"])]
+        _click(page, (top or extra)[0])
+        page.get_by_role("button", name=re.compile("^delete$", re.I)).first.click()
+        page.wait_for_timeout(900)
+        window = page.get_by_role("alertdialog").or_(page.get_by_role("dialog"))
+        if window.count() and window.last.get_by_role("button", name=re.compile("delete|confirm", re.I)).count():
+            window.last.get_by_role("button", name=re.compile("delete|confirm", re.I)).last.click()
+            page.wait_for_timeout(900)
+        if (top or extra)[0] in read_tree(page)["nodes"]:
+            raise WhatIfError("Solio did not remove a branch")
+    page.wait_for_timeout(1500)  # let Solio save
+    page.reload(wait_until="domcontentloaded")
+    page.locator(".react-flow__node-planNode").first.wait_for(timeout=60000)
+    page.wait_for_timeout(3000)
+    if shape(read_tree(page)) != old:
+        raise WhatIfError("the plan in Solio is not the same as before")
+    STATE_FILE.unlink()
+    print("The branches are removed and your plan in Solio is as it was.")
+
+
+# ---------------------------------------------------------------- solving
+
+PLANS_JS = r"""
+() => Object.fromEntries([...document.querySelectorAll('.react-flow__node-planNode')].map(n => {
+  const transfers = []; let out = null;
+  for (const s of n.querySelectorAll('span.truncate')) {
+    const name = s.innerText.trim();
+    if (!name) continue;
+    if (s.classList.contains('text-faint-foreground')) out = name;
+    else if (out) { transfers.push([out, name]); out = null; }
+  }
+  return [n.dataset.id, transfers];
+}))
+"""
+
+
+def solve(page: Page, first: str, settings: dict[str, Any]) -> None:
+    _click(page, first)
+    apply_settings(page, settings)
+    _click(page, first)
+    page.get_by_role("tab", name="OPTIMISE").click()
+    page.wait_for_timeout(1000)
+    click_optimise(page)
+    wait_for_completion(page, int(settings.get("timeout", 600)) * 2)
+    page.wait_for_timeout(2000)
+
+
+def read_result(page: Page, first: str, tree: dict[str, Any]) -> tuple[list, list[dict[str, Any]]]:
+    """(transfers now, [{"labels", "points", "moves": [[gameweek, out, in], ...]}])."""
+    now, plans = read_tree(page), page.evaluate(PLANS_JS)
+    if not any(re.fullmatch(r"#\d+", x) for x in now["nodes"][first]["lines"]):
+        raise SolveError("the solver's plan is not shown in the tree")
+
+    def walk(node: str, branches: dict[str, Any] | None, moves: list) -> list[dict[str, Any]]:
+        while True:
+            info = now["nodes"].get(node)
+            if not info:
+                raise SolveError("a branch is missing in the solver's plan")
+            if info["kind"] == "evaluationNode":
+                at = info["lines"].index("pts") if "pts" in info["lines"] else 0  # "A1", "773.6", "pts", ...
+                points = re.fullmatch(r"\d+(\.\d+)?", info["lines"][at - 1]) if at else None
+                return [{"points": float(points.group()) if points else None, "moves": moves}]
+            gw = _gw(info)
+            moves = moves + [[gw, *t] for t in plans.get(node, [])]
+            if branches and gw == branches["after"]:
+                found = []
+                for b in branches["branches"]:
+                    for leaf in walk(b["node"], b["next"], moves):
+                        found.append(leaf | {"labels": leaf.get("labels") or b["leaves"][0]})
+                return found
+            node = _children(now, node)[0]
+
+    return plans.get(first, []), walk(first, tree, [])
+
+
+def _with_chance(uncertainty: dict[str, Any], option: int, chance: float) -> dict[str, Any]:
+    rest = sum(o["chance"] for n, o in enumerate(uncertainty["options"]) if n != option)
+    return uncertainty | {"options": [o | {"chance": chance if n == option else o["chance"] / rest * (1 - chance)}
+                                      for n, o in enumerate(uncertainty["options"])]}
+
+
+def set_weights(page: Page, tree: dict[str, Any], new: dict[str, Any]) -> None:
+    for branch, other in zip(tree["branches"], new["branches"]):
+        if len(tree["branches"]) > 1 and abs(branch["weight"] - other["weight"]) > 0.004:
+            set_weight(page, branch["node"], other["weight"])
+            branch["weight"] = other["weight"]
+        if branch["next"]:
+            set_weights(page, branch["next"], other["next"])
+
+
+def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any], checks: bool, limit: int) -> dict[str, Any]:
+    started = time.time()
+    clean_up(page)  # left over from an interrupted run
+    open_optimise_tab(page)
+    old = read_tree(page)
+    first = first_plan_node(old)
+    gw, end = _gw(old["nodes"][first]), max(_gw(n) or 0 for n in old["nodes"].values())
+    leaves = combine(uncertainties, gw + 1, end)
+    if len(leaves) > limit:
+        raise WhatIfError(f"{len(leaves)} branches is more than the maximum of {limit}")
+    show(uncertainties, leaves)
+    print(f"\nTransfers for GW{gw} are the same in every branch.")
+    tree = make_tree(leaves, gw, end)
+
+    STATE_FILE.write_text(json.dumps(shape(old)), encoding="utf-8")
+    try:
+        print("Making the branches...")
+        build(page, first, tree)
+        verify(page, tree, leaves)
+        built = time.time() - started
+        solve(page, first, settings)
+        now, plans = read_result(page, first, tree)
+        solved = time.time() - started - built
+        for plan in plans:
+            plan["chance"] = next(leaf["chance"] for leaf in leaves if leaf["labels"] == plan["labels"])
+        data = {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": end, "scenarios": [u["text"] for u in uncertainties],
+                "now": now, "branches": plans, "checks": [], "seconds": {"build": round(built), "solve": round(solved)}}
+        for n, option, chance in _checks(uncertainties) if checks else []:
+            data["checks"] += _check(page, first, tree, uncertainties, (n, option, chance), settings, now, gw, end)
+        data["seconds"]["total"] = round(time.time() - started)
+        return data
+    except Exception:
+        _screenshot(page, "whatif_error")
+        raise
+    finally:
+        clean_up(page)
+
+
+def _checks(uncertainties: list[dict[str, Any]]) -> list[tuple[int, int, float]]:
+    """Would today's move change if we were sure? For return weeks only the first and the last one."""
+    out = []
+    for n, u in enumerate(uncertainties):
+        last = len(u["options"]) - 1
+        out += [(n, o, 0.99) for o in ((0, last) if u["options"][0]["kind"] == "back" else (last,))]
+    return out
+
+
+def _check(page, first, tree, uncertainties, what, settings, now, gw, end) -> list[dict[str, Any]]:
+    n, option, chance = what
+    chosen, out = uncertainties[n]["options"][option], []
+    while True:
+        page.reload(wait_until="domcontentloaded")  # without the previous draft
+        page.locator(".react-flow__node-planNode").first.wait_for(timeout=60000)
+        page.wait_for_timeout(3000)
+        open_optimise_tab(page)
+        changed = [_with_chance(u, option, chance) if i == n else u for i, u in enumerate(uncertainties)]
+        set_weights(page, tree, make_tree(combine(changed, gw + 1, end), gw, end))
+        solve(page, first, settings)
+        moves = read_result(page, first, tree)[0]
+        same = sorted(moves) == sorted(now)
+        print(f"  If \"{chosen['label']}\" were {chance:.0%} likely: {move_text(moves)}" + ("  (the same)" if same else "  (CHANGES)"))
+        out.append({"label": chosen["label"], "chance": chance, "now": moves, "same": same})
+        if same or chance < 0.99 or chosen["chance"] >= 0.45:
+            return out
+        chance = min(0.9, round(chosen["chance"] * 2, 2))  # it matters: is twice as likely already enough?
+
+
+# ---------------------------------------------------------------- command
+
+def move_text(moves: list) -> str:
+    return ", ".join(f"{o} → {i}" for o, i in moves) or "roll"
+
+
+def show(uncertainties: list[dict[str, Any]], leaves: list[dict[str, Any]]) -> None:
+    print(f"\n{len(leaves)} branches:")
+    for leaf in leaves:
+        print(f"  {leaf['chance']:6.1%}  " + " + ".join(leaf["labels"]))
+
+
+def main() -> int:
+    load_dotenv()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("scenarios", nargs="*", help="uncertainties, see above")
+    ap.add_argument("--show", action="store_true", help="only show the branches, don't open Solio")
+    ap.add_argument("--from", type=int, default=0, dest="gw", metavar="gw", help="with --show: the coming gameweek")
+    ap.add_argument("--no-checks", action="store_true", help="don't check whether other percentages change the move (faster)")
+    ap.add_argument("--max", type=int, default=MAX_BRANCHES, help=f"maximum number of branches (default {MAX_BRANCHES})")
+    ap.add_argument("--clean", action="store_true", help="only remove branches left by an interrupted run")
+    args = ap.parse_args()
+    try:
+        uncertainties = [parse(s) for s in args.scenarios]
+        if not uncertainties and not args.clean:
+            ap.error("give at least one uncertainty")
+        if args.show:
+            leaves = combine(uncertainties, args.gw + 1, LAST_GW)
+            if len(leaves) > args.max:
+                raise WhatIfError(f"{len(leaves)} branches is more than the maximum of {args.max}")
+            show(uncertainties, leaves)
+            return 0
+    except WhatIfError as e:
+        print(f"ERROR: {e}")
+        return 2
+
+    playwright, context = create_browser_context(headless=True)
+    page = context.pages[0] if context.pages else context.new_page()
+    try:
+        open_solio(page)
+        if args.clean:
+            clean_up(page)
+            return 0
+        data = run(page, uncertainties, load_solver_settings(verbose=False), not args.no_checks, args.max)
+    except WhatIfError as e:
+        print(f"\nERROR: {e}")
+        return 2
+    except Exception as e:
+        print(f"\nERROR: {type(e).__name__}: {e}")
+        return 1
+    finally:
+        context.close()
+        playwright.stop()
+    file = OUTPUT_DIR / f"whatif_{datetime.now():%Y%m%d_%H%M%S}.json"
+    file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"\nGW{data['gameweek']} now: {move_text(data['now'])}\n")
+    for b in data["branches"]:
+        print(f"{b['chance']:6.1%}  {' + '.join(b['labels'])}  ({b['points']} pts)")
+        for gw, out, into in b["moves"]:
+            print(f"          GW{gw} {out} → {into}")
+    print(f"\nSaved: {file}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

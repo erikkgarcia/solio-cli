@@ -18,6 +18,7 @@ solio-login = "solio_cli.login:main"
 solio-market = "solio_cli.market:main"
 solio-parse = "solio_cli.parser:main"
 solio-settings = "solio_cli.settings:main"
+solio-whatif = "solio_cli.whatif:main"
 
 [build-system]
 requires = ["hatchling"]

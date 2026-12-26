@@ -34,7 +34,7 @@ class SolveError(Exception):
 # ---------------------------------------------------------------- helpers
 
 def _set_slider(page: Page, slider: Locator, value: float) -> float:
-    """Set a range slider with the keyboard (Home, then ArrowRight steps). Returns the new value.
+    """Set a range slider with the keyboard. Returns the new value.
 
     get_by_role('slider') matches the <input type=range> itself, so min/max/step are on it.
     """
@@ -43,11 +43,14 @@ def _set_slider(page: Page, slider: Locator, value: float) -> float:
     hi = float(inp.get_attribute("max") or 1)
     step = float(inp.get_attribute("step") or 1)
     value = max(lo, min(hi, value))
-    steps = round((value - lo) / step)
+    start = float(inp.get_attribute("aria-valuenow") or inp.input_value())
+    direct, home = round((value - start) / step), round((value - lo) / step)
     inp.focus()
-    page.keyboard.press("Home")
-    for _ in range(steps):
-        page.keyboard.press("ArrowRight")
+    if home < abs(direct):
+        page.keyboard.press("Home")
+        direct = home
+    for _ in range(abs(direct)):
+        page.keyboard.press("ArrowRight" if direct > 0 else "ArrowLeft")
     time.sleep(0.3)
     return float(inp.get_attribute("aria-valuenow") or inp.input_value())
 
@@ -279,7 +282,10 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
 
     team = your current FPL team (see base_team.py); it is entered in Solio first.
     """
+    from .whatif import clean_up  # here, because whatif uses this module
+
     try:
+        clean_up(page)  # normally nothing: branches left by an interrupted `solio-whatif`
         if team and not base_team.sync_base_team(page, team):
             team = None
         chip = (team or {}).get("chip")

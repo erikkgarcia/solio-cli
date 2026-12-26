@@ -31,7 +31,7 @@ Gibbs-White → Saka
 ```
 
 The solver's result is only a draft, and drafts disappear when the page reloads. Nothing is changed on
-your Solio account, unless you use the optional [team file](#your-current-fpl-team-optional).
+your Solio account, unless you use the optional [team file](#your-current-fpl-team-optional) or [What if?](#what-if).
 
 ## Requirements
 
@@ -85,6 +85,7 @@ uv run solio --risk -0.5         # -1 cautious .. 1 aggressive
 uv run solio-parse               # print the most recent saved result
 uv run solio-settings            # show the settings file
 uv run solio-chips               # let Solio make and compare chip plans (a few minutes, only drafts)
+uv run solio-whatif "Haaland out GW18-22: 15%"   # best move now when the future is uncertain, see below
 uv run solio-market              # save expected goals and clean sheet odds per match (read-only)
 ```
 
@@ -105,6 +106,23 @@ risk_preference: 0.0                   # -1 cautious .. 0 balanced .. 1 aggressi
 
 A preset is applied first; the slider values are then set on top of it. Leave a slider value out
 (or use `--preset` on the command line without `--ddp`/`--risk`) to keep the preset's own value.
+
+## What if?
+
+`solio-whatif` builds branches in Solio, so the solver looks for the one best move now across several futures, plus a plan for each:
+
+```bash
+uv run solio-whatif "Haaland out GW18-22: 15%" "Saka back: GW20 20%, GW21 40%, GW22 25%, GW23 15%"
+uv run solio-whatif "Man Utd weaker by 20%: 30%"    # scores 20% less, concedes 20% more; or "stronger by"
+uv run solio-whatif --show "..."                    # only show the combinations
+```
+
+- All combinations are made (8 in the first example), weighted by how likely they are. Branches split in the gameweek where you would find out.
+- Afterwards it checks whether the move now changes if a scenario were certain (`--no-checks` skips that).
+- Branches are saved in **your Solio account** while it runs, then removed, and the plan is compared with how it was. If it is interrupted, the
+  next run cleans up (or `--clean`). If your plan already has branches, nothing is changed.
+- 8 branches take about 7 minutes, plus 2-3 minutes per check. The maximum is 12 (`--max`).
+- Something that happens in the coming gameweek itself can't be part of a branch.
 
 ## Your current FPL team (optional)
 
@@ -139,6 +157,7 @@ login, site changed) arrive as ntfy alerts.
 | `output/results_<time>.json` | The plan as data (gameweeks, transfers, points, bank, settings) |
 | `output/projections_<time>.csv` | Solio's expected minutes and points per player (only with `save_projections: true`) |
 | `output/results_<time>.html` / `.png` | Snapshot of the Solio page after the solve |
+| `output/whatif_<time>.json` | Best move now and the plan per branch |
 | `output/market.json` | Latest market data and its changes over 1 day and 8 hours |
 | `debug/solve_error_<time>.png` | Screenshot when a run fails |
 | `logs/` | Scheduled run logs |
@@ -166,6 +185,7 @@ src/solio_cli/
   solve.py      # drives the Solio page, reads the result
   chips.py      # `solio-chips`, compares chip plans
   market.py     # `solio-market`, reads the market data page
+  whatif.py     # `solio-whatif`, branches for uncertain players and teams
   parser.py     # result data + text summary
   notify.py     # ntfy notification
   settings.py   # solver_settings.yaml
