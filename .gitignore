@@ -29,3 +29,4 @@ debug/
 
 # Manual run logs
 manual_run_*.log
+.profile.lock

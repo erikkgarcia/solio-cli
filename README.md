@@ -85,6 +85,7 @@ uv run solio --risk -0.5         # -1 cautious .. 1 aggressive
 uv run solio-parse               # print the most recent saved result
 uv run solio-settings            # show the settings file
 uv run solio-chips               # let Solio make and compare chip plans (a few minutes, only drafts)
+uv run solio-market              # save expected goals and clean sheet odds per match (read-only)
 ```
 
 `scripts/solio-run` is a small wrapper so `solio` can be run from any folder (symlink it into
@@ -138,6 +139,7 @@ login, site changed) arrive as ntfy alerts.
 | `output/results_<time>.json` | The plan as data (gameweeks, transfers, points, bank, settings) |
 | `output/projections_<time>.csv` | Solio's expected minutes and points per player (only with `save_projections: true`) |
 | `output/results_<time>.html` / `.png` | Snapshot of the Solio page after the solve |
+| `output/market.json` | Latest market data and its changes over 1 day and 8 hours |
 | `debug/solve_error_<time>.png` | Screenshot when a run fails |
 | `logs/` | Scheduled run logs |
 
@@ -162,6 +164,8 @@ src/solio_cli/
   login.py      # login check, `solio-login`
   base_team.py  # optional: enters your current FPL team, plans around an active chip
   solve.py      # drives the Solio page, reads the result
+  chips.py      # `solio-chips`, compares chip plans
+  market.py     # `solio-market`, reads the market data page
   parser.py     # result data + text summary
   notify.py     # ntfy notification
   settings.py   # solver_settings.yaml
