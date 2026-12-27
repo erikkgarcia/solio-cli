@@ -89,6 +89,7 @@ uv run solio --risk -0.5         # -1 cautious .. 1 aggressive
 uv run solio-parse               # print the most recent saved result
 uv run solio-settings            # show the settings file
 uv run solio-chips               # let Solio make and compare chip plans (a few minutes, only drafts)
+uv run solio-chips --fixtures "FUL-LIV or IPS-CRY moves from GW30"   # the same for each likely way matches can move, one at a time
 uv run solio-whatif "Haaland out GW18-22: 15%"   # best move now when the future is uncertain, see below
 uv run solio-market              # save expected goals and clean sheet odds per match (read-only)
 ```
@@ -118,6 +119,7 @@ A preset is applied first; the slider values are then set on top of it. Leave a 
 ```bash
 uv run solio-whatif "Haaland out GW18-22: 15%" "Saka back: GW20 20%, GW21 40%, GW22 25%, GW23 15%"
 uv run solio-whatif "Man Utd weaker by 20%: 30%"    # scores 20% less, concedes 20% more; or "stronger by"
+uv run solio-whatif "FUL-LIV or IPS-CRY moves from GW30"   # matches that may move, see below
 uv run solio-whatif --show "..."                    # only show the combinations
 ```
 
@@ -128,6 +130,10 @@ uv run solio-whatif --show "..."                    # only show the combinations
 - Branches are saved in **your Solio account** while it runs, then removed, and the plan is compared with how it was. If it is interrupted, the
   next run cleans up (or `--clean`). If your plan already has branches, nothing is changed.
 - 8 branches take about 7 minutes plus 2-3 minutes per check; 16 take about 18 minutes without checks. The maximum is 16 (`--max`).
+- Matches that may move: Solio's fixture board shows how likely each gameweek is, and every `solio` run saves that in `output/fixture_chances.json`.
+  Solio's own projections count such a match as certain in one gameweek. `"MCI-MUN moves"` uses the saved percentages, `"MCI-MUN: GW26 40%, GW30 60%"`
+  your own. Matches are often linked: when a cup final clashes with a gameweek, each semi-final moves exactly one match. Write that as
+  `"FUL-LIV or IPS-CRY moves from GW30"`. A club never gets two moved matches in one gameweek.
 - Something that happens in the coming gameweek itself can't be part of a branch.
 
 ## Your current FPL team (optional)
@@ -165,6 +171,7 @@ login, site changed) arrive as ntfy alerts.
 | `output/fixtures.csv` | Expected goals and clean sheet chance per team and gameweek (only with `save_projections: true`) |
 | `output/set_pieces.json` | Share of corners and free kicks each player takes, at most once a day (same setting) |
 | `output/results_<time>.html` / `.png` | Snapshot of the Solio page after the solve |
+| `output/fixture_chances.json` | Matches that may move, and how likely each gameweek is |
 | `output/whatif_<time>.json` | Best move now and the plan per branch |
 | `output/market.json` | Latest market data and its changes over 1 day and 8 hours |
 | `debug/solve_error_<time>.png` | Screenshot when a run fails |
@@ -195,6 +202,7 @@ src/solio_cli/
   extras.py     # fixture projections and set-piece takers (part of `solio`)
   chips.py      # `solio-chips`, compares chip plans
   market.py     # `solio-market`, reads the market data page
+  fixtures.py   # the fixture board: matches that may move
   whatif.py     # `solio-whatif`, branches for uncertain players and teams
   parser.py     # result data + text summary
   notify.py     # ntfy notification

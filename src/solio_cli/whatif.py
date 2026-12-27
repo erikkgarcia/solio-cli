@@ -6,6 +6,11 @@ Give one or more uncertainties; all combinations become branches in Solio, solve
   solio-whatif "Man Utd weaker by 20%: 30%"          # scores 20% less and concedes 20% more; or "stronger by"
   solio-whatif --show "..."                          # only show the branches and how likely they are
 
+  solio-whatif "FUL-LIV or IPS-CRY moves from GW30"  # exactly one of them moves (one cup semi-final decides both), see below
+
+A match that may move: "MCI-MUN moves" uses the percentages Solio shows, saved by the last `solio` run. Your own: "MCI-MUN: GW26 40%, GW30 60%",
+or for two matches "FUL-LIV or IPS-CRY moves from GW30: FUL-LIV GW25 60%, FUL-LIV GW32 20%, IPS-CRY GW35 20%".
+
 A player's club can be added when a name is not unique: "Wilson (Fulham) out GW18-20: 25%".
 Other ways to write it work too, like "gross injured gw19 to 22 15%" or "Man United worse: 30%" (20% weaker unless you say how much).
 Names are checked against the player list saved by the last `solio` run.
@@ -36,9 +41,10 @@ from playwright.sync_api import Page
 
 from .browser import create_browser_context
 from .config import OUTPUT_DIR
+from .fixtures import BoardError, misplaced, open_board, place, saved_chances
 from .login import open_solio
 from .settings import load_solver_settings
-from .solve import SolveError, _screenshot, _set_slider, apply_settings, click_optimise, open_optimise_tab, wait_for_completion
+from .solve import SolveError, _screenshot, _set_slider, apply_settings, click_optimise, open_optimise_tab, set_horizon, wait_for_completion
 
 STATE_FILE = OUTPUT_DIR / "whatif_state.json"
 MAX_BRANCHES = 16
@@ -58,9 +64,11 @@ VERBS = {"out": "out|injured|suspended|banned|missing|unavailable|sidelined|not 
 USUAL_CHANGE = 20  # % weaker or stronger when the size is not given
 
 
-def tidy(text: str, players: list[tuple[str, str]] | None = None) -> str:
+def tidy(text: str, players: list[tuple[str, str]] | None = None, chances: dict[str, Any] | None = None) -> str:
     """Rewrite a loosely written uncertainty the way parse() wants it. `players`: every (name, club) in Solio, to check the names."""
     s = " ".join(re.sub("[\u2010-\u2015\u2212]", "-", text).split())
+    if fixture := tidy_fixture(s, saved_chances() if chances is None else chances):
+        return fixture
     s = re.sub(rf"^(.+?)\s+(?:by\s+)?{NUMBER}\s*%\s+({VERBS['weaker']}|{VERBS['stronger']})\b", r"\1 \3 by \2%", s, flags=re.I)
     m = re.fullmatch(rf"(.+?)\s+(?:(?:is|are|gets?|comes?)\s+)?({'|'.join(VERBS.values())})\b(.*)", s, re.I)
     if not m:
@@ -85,6 +93,65 @@ def tidy(text: str, players: list[tuple[str, str]] | None = None) -> str:
     if not all(parts):
         raise WhatIfError(f"write return weeks like \"{who} back: GW20 60%, GW21 40%\", not \"{text}\"")
     return f"{who} back: " + ", ".join(f"GW{p[1]} {p[2]}%" for p in parts)
+
+
+MATCH = r"([A-Z]{3}-[A-Z]{3})"
+SMALL = 0.045  # a gameweek less likely than this is left out when there are more than two possibilities
+
+
+def tidy_fixture(s: str, chances: dict[str, Any]) -> str:
+    """The same for a match that may move, with the percentages filled in. Empty = this is not about a match."""
+    head, _, tail = s.partition(":")
+    m = re.fullmatch(r"(.+?)(?:\s+moves?(?:\s+from\s+GW\s*(\d+))?)?", head.strip(), re.I)
+    names = [_match(x) for x in re.split(r"\s+or\s+", m[1], flags=re.I)] if m else []
+    if not names or not all(names):
+        return ""
+    if len(names) > 2 or len(set(names)) < len(names):
+        raise WhatIfError("use one match, or two matches where exactly one moves")
+    unknown = [n for n in names if n not in chances]
+    if unknown:
+        raise WhatIfError(f"{' and '.join(unknown)} can't move, according to Solio. The matches that can: {', '.join(chances) or 'none'}")
+    if len(names) == 1:
+        parts = [(names[0], *p) for p in _weeks(tail, s)] if tail else [(names[0], g, c) for g, c in chances[names[0]]["chances"].items()]
+        return f"{names[0]}: " + ", ".join(f"GW{g} {c:g}%" for _, g, c in _to_100(parts, s))
+    if not m[2]:
+        raise WhatIfError(f"write from which gameweek one of them moves, like \"{' or '.join(names)} moves from GW30\"")
+    home = int(m[2])
+    if tail:
+        parts = []
+        for piece in tail.split(","):
+            p = re.fullmatch(rf"\s*(\S+)\s+(GW.+)", piece, re.I)
+            if not p or _match(p[1]) not in names:
+                raise WhatIfError(f"write the match for every percentage, like \"{names[0]} GW25 60%\"")
+            parts += [(_match(p[1]), *w) for w in _weeks(p[2], s)]
+    else:
+        parts = [(n, g, c) for n in names for g, c in chances[n]["chances"].items() if g != home]
+    return f"{' or '.join(names)} moves from GW{home}: " + ", ".join(f"{n} GW{g} {c:g}%" for n, g, c in _to_100(parts, s))
+
+
+def _match(text: str) -> str | None:
+    """"ful-liv", "Fulham v Liverpool" -> "FUL-LIV"."""
+    for sep in (r"\s+(?:v|vs)\.?\s+", r"\s*-\s*"):
+        teams = [team_code(t) for t in re.split(sep, text.strip(), flags=re.I)]
+        if len(teams) == 2 and all(teams):
+            return "-".join(teams)
+    return None
+
+
+def _weeks(text: str, whole: str) -> list[tuple[int, float]]:
+    found = [re.fullmatch(rf"\s*{WEEK}\s*[:=]?\s*{NUMBER}\s*%?\s*", p, re.I) for p in text.split(",")]
+    if not all(found):
+        raise WhatIfError(f"write the gameweeks like \"FUL-LIV: GW25 60%, GW30 40%\", not \"{whole}\"")
+    return [(int(p[1]), float(p[2])) for p in found]
+
+
+def _to_100(parts: list[tuple[str, int, float]], whole: str) -> list[tuple[str, int, float]]:
+    """Solio rounds to whole percentages, so 98 or 102 together is fine."""
+    total = sum(c for *_, c in parts)
+    if not 96 <= total <= 104:
+        raise WhatIfError(f"the percentages add up to {total:g}, not 100, in \"{whole}\"")
+    top = max(range(len(parts)), key=lambda n: parts[n][2])
+    return [(m, g, c + (100 - total if n == top else 0)) for n, (m, g, c) in enumerate(parts)]
 
 
 def fold(name: str) -> str:
@@ -142,8 +209,55 @@ def saved_players(now: datetime | None = None) -> list[tuple[str, str]] | None:
     return players if len(players) > 100 else None
 
 
+def parse_fixture(text: str, chances: dict[str, Any]) -> dict[str, Any] | None:
+    """A match that may move, as tidy() writes it. Options: {"label", "chance", "kind": "fixture", "moved", "where": {match: gameweek},
+    "usual": {match: gameweek in Solio's projections}}."""
+    if m := re.fullmatch(rf"{MATCH} or {MATCH} moves from GW(\d+): (.+)", text):
+        home, names = int(m[3]), [m[1], m[2]]
+        parts = [re.fullmatch(rf"{MATCH} GW(\d+) {NUMBER}%", p) for p in m[4].split(", ")]
+        found = [(p[1], int(p[2]), float(p[3])) for p in parts if p]
+    elif m := re.fullmatch(rf"{MATCH}: (.+)", text):
+        home, names = None, [m[1]]
+        parts = [re.fullmatch(rf"GW(\d+) {NUMBER}%", p) for p in m[2].split(", ")]
+        found = [(m[1], int(p[1]), float(p[2])) for p in parts if p]
+    else:
+        return None
+    if not all(parts) or len({f[:2] for f in found}) != len(found) or len(found) < 2 or not all(1 <= g <= LAST_GW and c > 0 for _, g, c in found) \
+            or any(n not in names or g == home for n, g, _ in found):
+        raise WhatIfError(f"wrong gameweeks or percentages in \"{text}\"")
+    usual = {n: chances.get(n, {}).get("week") for n in names}
+    return {"text": text, "options": [{"label": f"{n} in GW{g}", "chance": c / 100, "kind": "fixture", "moved": n, "usual": usual,
+                                       "home": home, "known": min(g for _, g, _ in found),
+                                       "where": {o: home for o in names} | {n: g}} for n, g, c in found]}
+
+
+def within(u: dict[str, Any], start: int, end: int) -> dict[str, Any]:
+    """Join the options that look the same in the gameweeks that are solved, and leave out what is very unlikely."""
+    if u["options"][0]["kind"] != "fixture":
+        return u
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for o in u["options"]:
+        groups.setdefault(str(sorted(changes(o, start, end).items())), []).append(o)
+    out = []
+    for group in groups.values():
+        first = group[0]
+        where = {m: w if w and start <= w <= end else None for m, w in first["where"].items()}
+        label = first["label"] if len(group) == 1 and where[first["moved"]] else \
+            f"{' or '.join(dict.fromkeys(o['moved'] for o in group))} not in GW{start}–{end}"
+        out.append(first | {"label": label, "chance": sum(o["chance"] for o in group), "where": where})
+    if len(out) > 2:
+        likely = [o for o in out if o["chance"] >= SMALL]
+        out = likely if len(likely) > 1 else sorted(out, key=lambda o: -o["chance"])[:2]
+    if len(out) < 2:
+        raise WhatIfError(f"\"{u['text']}\" changes nothing in GW{start}–{end}, the gameweeks after the coming one")
+    total = sum(o["chance"] for o in out)
+    return u | {"options": [o | {"chance": o["chance"] / total} for o in out]}
+
+
 def parse(text: str) -> dict[str, Any]:
     """One uncertainty: {"text", "options": [{"label", "chance", "kind", ...}]}, chances adding up to 1."""
+    if fixture := parse_fixture(text.strip(), saved_chances()):
+        return fixture
     head, sep, tail = text.strip().rpartition(":")
     if not sep:
         raise WhatIfError(f"no ':' before the percentage in \"{text}\"")
@@ -195,6 +309,17 @@ def changes(option: dict[str, Any], start: int, end: int) -> dict[tuple, Any]:
         return {(gw, "player", option["player"], option["club"]): "out" for gw in range(max(start, option["first"]), min(end, option["last"]) + 1)}
     if option["kind"] == "back":  # Solio spreads an unsure return over several weeks, so set the weeks after it as well
         return {(gw, "player", option["player"], option["club"]): "out" if gw < option["gw"] else "full" for gw in range(start, end + 1)}
+    if option["kind"] == "fixture":  # True = played that week, False = not played in the week where Solio's projections have it
+        out = {}
+        for match, week in option["where"].items():
+            usual = option["usual"][match]
+            if usual and usual != week and start <= usual <= end:
+                out[usual, "fixture", match, None] = False
+            if week and start <= week <= end:
+                out[week, "fixture", match, None] = True
+        if option["home"] and start <= option["home"] <= end:  # the cup tie that decides which match moves is played before the first new date
+            out[max(start, option["known"]), "known", option["moved"], None] = True
+        return out
     if option["kind"] == "team":
         return {(start, "team", option["team"], None): option["change"]}
     return {}
@@ -204,20 +329,52 @@ def combine(uncertainties: list[dict[str, Any]], start: int, end: int) -> list[d
     """All combinations: {"labels", "chance", "changes"}."""
     seen: set[str] = set()
     for u in uncertainties:
-        who = {(o.get("player") or o.get("team", "")).casefold() for o in u["options"]} - {""}
+        who = {(o.get("player") or o.get("team", "")).casefold() for o in u["options"]} - {""} | {m for o in u["options"] for m in o.get("where", {})}
         if who & seen:
-            raise WhatIfError(f"{', '.join(who & seen)}: use one line per player or team")
+            raise WhatIfError(f"{', '.join(who & seen)}: use one line per player, team or match")
         seen |= who
         for o in u["options"]:
-            if o["kind"] != "none" and not changes(o, start, end):
+            if o["kind"] not in ("none", "fixture") and not changes(o, start, end):
                 raise WhatIfError(f"\"{o['label']}\" changes nothing in GW{start}–{end}, the gameweeks after the coming one")
     leaves = []
     for combo in product(*(u["options"] for u in uncertainties)):
         what: dict[tuple, Any] = {}
         for o in combo:
             what |= changes(o, start, end)
-        leaves.append({"labels": [o["label"] for o in combo], "chance": math.prod(o["chance"] for o in combo), "changes": what})
-    return leaves
+        leaf = {"labels": [o["label"] for o in combo], "chance": math.prod(o["chance"] for o in combo), "changes": what}
+        fixtures = [o for o in combo if o["kind"] == "fixture"]
+        if fixtures:
+            leaf["where"] = {m: w for o in fixtures for m, w in o["where"].items()}
+            moved = [(club, o["where"][o["moved"]]) for o in fixtures if o["where"][o["moved"]] for club in o["moved"].split("-")]
+            if len(set(moved)) < len(moved):
+                continue  # a club can't play two moved matches in one gameweek
+        leaves.append(leaf)
+    total = sum(leaf["chance"] for leaf in leaves)
+    return [leaf | {"chance": leaf["chance"] / total} for leaf in leaves] if abs(total - 1) > 1e-9 else leaves
+
+
+def difference(a: dict[str, Any], b: dict[str, Any]) -> float:
+    """How different two combinations of moved matches are, in gameweeks."""
+    out = 0.0
+    for match in a["where"]:
+        x, y = a["where"][match], b["where"][match]
+        if x != y:
+            out += min(abs(x - y), 6) if x and y else 6
+    return out
+
+
+def reduce(leaves: list[dict[str, Any]], count: int) -> list[dict[str, Any]]:
+    """The combinations that represent all of them best. The chance of the others goes to the most similar one that is kept."""
+    if len(leaves) <= count:
+        return leaves
+    kept: list[int] = []
+    for _ in range(count):
+        kept.append(min((n for n in range(len(leaves)) if n not in kept), key=lambda n: sum(
+            leaf["chance"] * min(difference(leaf, leaves[k]) for k in [*kept, n]) for leaf in leaves)))
+    chance = dict.fromkeys(kept, 0.0)
+    for leaf in leaves:
+        chance[min(kept, key=lambda k: difference(leaf, leaves[k]))] += leaf["chance"]
+    return [leaves[k] | {"chance": chance[k]} for k in sorted(kept, key=lambda k: -chance[k])]
 
 
 def make_tree(leaves: list[dict[str, Any]], gw: int, end: int, done: frozenset = frozenset()) -> dict[str, Any] | None:
@@ -237,10 +394,17 @@ def make_tree(leaves: list[dict[str, Any]], gw: int, end: int, done: frozenset =
         branches = []
         for group in groups.values():
             edits = _shared(group, done)
-            branches.append({"weight": sum(leaf["chance"] for leaf in group) / total, "edits": edits, "leaves": [leaf["labels"] for leaf in group],
+            known = {"board": _board(group)} if "where" in group[0] else {}
+            branches.append(known | {"weight": sum(leaf["chance"] for leaf in group) / total, "edits": edits, "leaves": [leaf["labels"] for leaf in group],
                              "next": make_tree(group, after + 1, end, done | edits.keys())})
         return {"after": after, "branches": branches}
     return None
+
+
+def _board(leaves: list[dict[str, Any]]) -> dict[str, int | None]:
+    """Where the matches are in a branch. None = no gameweek: not known yet, or after the last one that is solved."""
+    first = leaves[0]["where"]
+    return {m: w if all(leaf["where"][m] == w for leaf in leaves) else None for m, w in first.items()}
 
 
 def _shared(leaves: list[dict[str, Any]], done: frozenset) -> dict[tuple, Any]:
@@ -452,7 +616,7 @@ def edit_team(page: Page, team: str, change: float) -> None:
         raise WhatIfError(f"could not change the strength of {team}")
 
 
-def apply_edits(page: Page, node: str, edits: dict[tuple, Any]) -> None:
+def apply_edits(page: Page, node: str, edits: dict[tuple, Any], board: dict[str, int | None] | None = None, last: int = LAST_GW) -> None:
     players: dict[tuple, dict[int, str]] = {}
     for (gw, kind, who, club), value in edits.items():
         if kind == "player":
@@ -465,23 +629,38 @@ def apply_edits(page: Page, node: str, edits: dict[tuple, Any]) -> None:
         if kind == "team":
             _projections(page, "teams")
             edit_team(page, team, value)
+    if board:
+        on_board(page, lambda: place(page, board, last))
 
 
-def build(page: Page, node: str, tree: dict[str, Any]) -> None:
-    """Make the branches after gameweek `node`, and fill in tree["branches"][n]["node"/"name"]."""
+def on_board(page: Page, do):
+    size = page.viewport_size
+    try:
+        open_board(page)
+        return do()
+    except BoardError as e:
+        raise WhatIfError(str(e)) from e
+    finally:
+        if size:
+            page.set_viewport_size(size)
+            page.wait_for_timeout(500)
+
+
+def build(page: Page, node: str, tree: dict[str, Any], last: int) -> None:
+    """Make the branches after gameweek tree["after"], at or after `node`, and fill in tree["branches"][n]["node"/"name"]."""
+    now = read_tree(page)
+    while _gw(now["nodes"][node]) != tree["after"]:
+        node = _children(now, node)[0]
     made = add_branches(page, node, len(tree["branches"]))
     for branch, info in zip(tree["branches"], made):
         branch["node"], branch["name"] = info, read_tree(page)["nodes"][info]["lines"][-1]
         if len(made) > 1:
             set_weight(page, info, branch["weight"])
         if branch["edits"]:
-            apply_edits(page, info, branch["edits"])
+            apply_edits(page, info, branch["edits"], branch.get("board"), last)
     for branch in tree["branches"]:
         if branch["next"]:
-            at, now = branch["node"], read_tree(page)
-            while _gw(now["nodes"][at]) != branch["next"]["after"]:
-                at = _children(now, at)[0]
-            build(page, at, branch["next"])
+            build(page, branch["node"], branch["next"], last)
 
 
 def wrong_minutes(rows: list[dict[str, str]], what: dict[tuple, Any]) -> list[str]:
@@ -496,12 +675,12 @@ def wrong_minutes(rows: list[dict[str, str]], what: dict[tuple, Any]) -> list[st
     return wrong
 
 
-def verify(page: Page, tree: dict[str, Any], leaves: list[dict[str, Any]]) -> None:
+def verify(page: Page, tree: dict[str, Any], leaves: list[dict[str, Any]], last: int) -> None:
     """Read the expected minutes back from every branch, so a scenario is never solved with the wrong players missing."""
     expected = {tuple(leaf["labels"]): leaf["changes"] for leaf in leaves}
     for branch in tree["branches"]:
         if branch["next"]:
-            verify(page, branch["next"], leaves)
+            verify(page, branch["next"], leaves, last)
             continue
         _click(page, branch["node"])
         _projections(page, "players")
@@ -514,9 +693,34 @@ def verify(page: Page, tree: dict[str, Any], leaves: list[dict[str, Any]]) -> No
         wrong = wrong_minutes(rows, expected[tuple(branch["leaves"][0])])
         if len(rows) < 100 or wrong:
             raise WhatIfError(f"the branch \"{' + '.join(branch['leaves'][0])}\" is not as asked for: {', '.join(wrong) or 'no players'}")
+        if branch.get("board") and (wrong := on_board(page, lambda: misplaced(page, branch["board"], last))):
+            raise WhatIfError(f"the branch \"{' + '.join(branch['leaves'][0])}\" is not as asked for: {', '.join(wrong)}")
 
 
 # ---------------------------------------------------------------- putting the plan back
+
+FULL = 19  # Solio's longest plan
+
+
+def whole_plan(page: Page) -> dict[str, Any]:
+    """The plan tree with all its gameweeks: a shorter horizon hides the later ones, and branches there as well."""
+    set_horizon(page, FULL)
+    page.wait_for_timeout(2500)
+    return read_tree(page)
+
+
+def save_state(page: Page) -> None:
+    """Remember the whole plan for clean_up(). Raises WhatIfError if it already has branches."""
+    tree = whole_plan(page)
+    first_plan_node(tree)
+    STATE_FILE.write_text(json.dumps(shape(tree)), encoding="utf-8")
+
+
+def weeks_added(tree: dict[str, Any], keep: set[str]) -> int:
+    """How many gameweeks the plan is longer than when it was saved."""
+    last = [_gw(n) or 0 for i, n in tree["nodes"].items() if i in keep]
+    return max(0, max(_gw(n) or 0 for n in tree["nodes"].values()) - max(last)) if any(last) else 0
+
 
 def clean_up(page: Page) -> None:
     """Remove every branch that was not there before, and check that the plan is the same. Never removes anything from the old plan."""
@@ -528,6 +732,10 @@ def clean_up(page: Page) -> None:
     page.locator(".react-flow__node-planNode").first.wait_for(timeout=60000)
     page.wait_for_timeout(3000)
     open_optimise_tab(page)
+    longer = weeks_added(whole_plan(page), keep)
+    if longer:  # a deadline has passed since
+        set_horizon(page, int(re.search(r"\d+", page.get_by_role("button", name=re.compile(r"^\d+ GWs?$")).first.inner_text()).group()) - longer)
+        page.wait_for_timeout(1500)
     for _ in range(200):
         tree = read_tree(page)
         now = shape(tree)
@@ -550,6 +758,9 @@ def clean_up(page: Page) -> None:
     page.reload(wait_until="domcontentloaded")
     page.locator(".react-flow__node-planNode").first.wait_for(timeout=60000)
     page.wait_for_timeout(3000)
+    open_optimise_tab(page)
+    set_horizon(page, FULL - longer)
+    page.wait_for_timeout(2500)
     if shape(read_tree(page)) != old:
         raise WhatIfError("the plan in Solio is not the same as before")
     STATE_FILE.unlink()
@@ -630,9 +841,13 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
     started = time.time()
     clean_up(page)  # left over from an interrupted run
     open_optimise_tab(page)
+    save_state(page)
+    set_horizon(page, int(settings.get("horizon_weeks") or 12))
+    page.wait_for_timeout(1500)
     old = read_tree(page)
     first = first_plan_node(old)
     gw, end = _gw(old["nodes"][first]), max(_gw(n) or 0 for n in old["nodes"].values())
+    uncertainties = [within(u, gw + 1, end) for u in uncertainties]
     leaves = combine(uncertainties, gw + 1, end)
     if len(leaves) > limit:
         raise WhatIfError(f"{len(leaves)} branches is more than the maximum of {limit}")
@@ -640,11 +855,10 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
     print(f"\nTransfers for GW{gw} are the same in every branch.")
     tree = make_tree(leaves, gw, end)
 
-    STATE_FILE.write_text(json.dumps(shape(old)), encoding="utf-8")
     try:
         print("Making the branches...")
-        build(page, first, tree)
-        verify(page, tree, leaves)
+        build(page, first, tree, end)
+        verify(page, tree, leaves, end)
         built = time.time() - started
         solve(page, first, settings)
         now, plans = read_result(page, first, tree)
@@ -669,7 +883,7 @@ def _checks(uncertainties: list[dict[str, Any]]) -> list[tuple[int, int, float]]
     out = []
     for n, u in enumerate(uncertainties):
         last = len(u["options"]) - 1
-        out += [(n, o, 0.99) for o in ((0, last) if u["options"][0]["kind"] == "back" else (last,))]
+        out += [(n, o, 0.99) for o in ((0, last) if u["options"][0]["kind"] in ("back", "fixture") else (last,))]
     return out
 
 
@@ -723,6 +937,8 @@ def main() -> int:
         if not uncertainties and not args.clean:
             ap.error("give at least one uncertainty")
         if args.show:
+            last = min(LAST_GW, args.gw + load_solver_settings(verbose=False)["horizon_weeks"] - 1) if args.gw else LAST_GW
+            uncertainties = [within(u, args.gw + 1, last) for u in uncertainties]
             leaves = combine(uncertainties, args.gw + 1, LAST_GW)
             if len(leaves) > args.max:
                 raise WhatIfError(f"{len(leaves)} branches is more than the maximum of {args.max}")
