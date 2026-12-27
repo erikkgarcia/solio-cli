@@ -282,6 +282,7 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
 
     team = your current FPL team (see base_team.py); it is entered in Solio first.
     """
+    from .extras import save_fixtures, save_set_pieces
     from .insight import read_alternatives, read_analysis
     from .whatif import clean_up  # here, because whatif uses this module
 
@@ -331,4 +332,7 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
     if not chip:  # last, so that a problem here can't touch the plan itself
         data["alternatives"] = read_alternatives(page, data, extract_results)
         json_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    if settings.get("save_projections"):
+        save_fixtures(page)
+        save_set_pieces(page)
     return {"output_file": json_file, "data": data}
