@@ -282,6 +282,7 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
 
     team = your current FPL team (see base_team.py); it is entered in Solio first.
     """
+    from .insight import read_alternatives, read_analysis
     from .whatif import clean_up  # here, because whatif uses this module
 
     try:
@@ -290,6 +291,8 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
             team = None
         chip = (team or {}).get("chip")
         used = apply_settings(page, settings)
+        analysis = read_analysis(page)
+        open_optimise_tab(page)
         if chip:
             base_team.choose_chip(page, chip, team["gameweek"])
             base_team.chip_plan_button(page).click()
@@ -301,6 +304,7 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
             squad = base_team.read_chip_squad(page, team["gameweek"], chip)
             data["gameweeks"][0]["transfers"] = base_team.chip_transfers(squad, team)
         data["base_team"] = base_team.signature(team)
+        data["analysis"] = analysis
     except Exception:
         _screenshot(page, "solve_error")
         raise
@@ -310,6 +314,7 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
     if " / " in plan_name:
         used["preset"] = plan_name.split(" / ", 1)[1]
     data["settings"] = used
+    data["alternatives"] = []
     data["created"] = datetime.now().isoformat(timespec="seconds")
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -323,4 +328,7 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
     print(f"Results saved: {json_file}")
     if settings.get("save_projections"):
         save_projections(page, stamp)
+    if not chip:  # last, so that a problem here can't touch the plan itself
+        data["alternatives"] = read_alternatives(page, data, extract_results)
+        json_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     return {"output_file": json_file, "data": data}

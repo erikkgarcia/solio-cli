@@ -30,6 +30,9 @@ Gibbs-White → Saka
 ⚙️ horizon 12 GWs, preset Safe, disruption 75%, risk +0.00
 ```
 
+The first gameweek also shows how close the decision is: `⚖️ Next best: Tavernier → Szoboszlai (2.6 pts behind)` is the best plan
+with another move this week.
+
 The solver's result is only a draft, and drafts disappear when the page reloads. Nothing is changed on
 your Solio account, unless you use the optional [team file](#your-current-fpl-team-optional) or [What if?](#what-if).
 
@@ -156,7 +159,7 @@ login, site changed) arrive as ntfy alerts.
 
 | Path | What |
 |---|---|
-| `output/results_<time>.json` | The plan as data (gameweeks, transfers, points, bank, settings) |
+| `output/results_<time>.json` | The plan as data (gameweeks, transfers, points, bank, settings), the two next-best moves (`alternatives`) and Solio's biggest bets and weak spots of your team as it is (`analysis`) |
 | `output/projections_<time>.csv` | Solio's expected minutes and points per player (only with `save_projections: true`) |
 | `output/results_<time>.html` / `.png` | Snapshot of the Solio page after the solve |
 | `output/whatif_<time>.json` | Best move now and the plan per branch |
@@ -185,6 +188,7 @@ src/solio_cli/
   login.py      # login check, `solio-login`
   base_team.py  # optional: enters your current FPL team, plans around an active chip
   solve.py      # drives the Solio page, reads the result
+  insight.py    # next-best moves, biggest bets and weak spots (part of `solio`)
   chips.py      # `solio-chips`, compares chip plans
   market.py     # `solio-market`, reads the market data page
   whatif.py     # `solio-whatif`, branches for uncertain players and teams

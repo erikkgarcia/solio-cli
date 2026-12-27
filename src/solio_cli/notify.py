@@ -64,6 +64,8 @@ def format_results_ntfy(results: SolveResults) -> tuple[str, str]:
         lines += [f"{t.out_player} → {t.in_player}" for t in p.transfers] or ["🔁 Roll"]
         if p.extra:
             lines.append("🃏 " + ", ".join(p.extra))
+        if p is results.gameweek_plans[0] and results.next_best:
+            lines.append(f"⚖️ Next best: {results.next_best}")
         blocks.append("\n".join(lines))
 
     summary = [f"📊 {results.total_points} pts over {span}" + (f" ({results.risk})" if results.risk else ""),

@@ -40,6 +40,17 @@ class SolveResults:
     risk: str = ""  # "±46.2" from the plans table
     current_plan_points: float | None = None  # your saved plan (no changes) over the same weeks
     created: str = ""
+    alternatives: list[tuple[float, list[Transfer]]] = field(default_factory=list)  # next-best plans: points, moves this week
+
+    @property
+    def next_best(self) -> str:
+        """The best plan with another move this week, and how far behind it is. Empty = not known."""
+        if not self.alternatives:
+            return ""
+        points, moves = self.alternatives[0]
+        gap = round(self.total_points - points, 1)
+        move = ", ".join(f"{t.out_player} → {t.in_player}" for t in moves) or "Roll"
+        return f"{move} ({'equal' if gap <= 0 else f'{gap:.1f} pts behind'})"
 
     @property
     def gain(self) -> float | None:
@@ -87,6 +98,8 @@ def parse_results_data(data: dict) -> SolveResults:
         risk=draft.get("risk", ""),
         current_plan_points=saved[0].get("points") if saved else None,
         created=data.get("created", ""),
+        alternatives=[(a["points"], [Transfer(t.get("out") or "?", t.get("in") or "?") for t in a["transfers"]])
+                      for a in data.get("alternatives") or []],
     )
 
 
@@ -115,6 +128,8 @@ def format_results_text(results: SolveResults) -> str:
     lines.append(f"Transfers: {results.total_transfers}   Bank at the end: {results.final_bank}")
     if results.risk:
         lines.append(f"Uncertainty: {results.risk} pts")
+    if results.next_best:
+        lines.append(f"Next-best move this week: {results.next_best}")
     lines.append(f"Settings: {settings_line(results.settings, results.preset)}")
     lines.append("")
     for p in results.gameweek_plans:
