@@ -1,6 +1,7 @@
 """`solio`: log-in check -> optimise on Solio -> print the plan and send it to ntfy."""
 
 import argparse
+import os
 import sys
 
 from dotenv import load_dotenv
@@ -86,7 +87,9 @@ def main() -> int:
     print()
     print(format_results_text(results))
 
-    if notify:
+    if notify and not args.no_solve and os.environ.get("SOLIO_PLAN_MESSAGE", "").lower() == "off":
+        print("\nNo plan message (SOLIO_PLAN_MESSAGE=off).")
+    elif notify:
         print("\nSending notification...")
         try:
             send_results_ntfy(results)

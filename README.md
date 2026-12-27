@@ -54,6 +54,7 @@ cp .env.example .env && chmod 600 .env   # then set NTFY_TOPIC (see below)
 
 **ntfy:** pick a long random topic name (it works like a password: anyone who knows it can read
 and post), put it in `.env` as `NTFY_TOPIC=...`, and subscribe to the same topic in the ntfy app.
+Set `SOLIO_PLAN_MESSAGE=off` to get only the error messages, for example when another program reads `output/`.
 `NTFY_URL` defaults to `https://ntfy.sh`; set it if you run your own ntfy server.
 
 ## Logging in to Solio
