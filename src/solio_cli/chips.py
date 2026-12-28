@@ -34,7 +34,7 @@ from .login import open_solio
 from .main import _alert
 from .settings import load_solver_settings
 from .fixtures import place
-from .whatif import (PLANS_JS, WhatIfError, _click, _gw, add_branches, clean_up, combine, first_plan_node, on_board, parse, read_tree, reduce,
+from .whatif import (PLANS_JS, STOPPED, WhatIfError, _click, _gw, add_branches, clean_up, combine, first_plan_node, on_board, parse, read_tree, reduce,
                      save_state, tidy, within)
 from .solve import EXTRACT_JS, SolveError, _screenshot, apply_settings, open_optimise_tab
 
@@ -205,6 +205,7 @@ def _weeks_shown(page: Page) -> dict[str, dict[str, Any]]:
 def solve_plans(page: Page, plans: list[list[list[Any]]], settings: dict[str, Any]) -> list[dict[str, Any]]:
     """Enter every plan by allowing each chip in one gameweek only, solve them together, and read the transfers."""
     for n, plan in enumerate(plans, 1):
+        live.step(f"Entering the chip plans: {plan_text(plan)}", new=n == 1)
         set_weeks(page, plan)
         page.get_by_role("button", name=re.compile("auto generate|generate more", re.I)).first.click()
         page.wait_for_timeout(3000)
@@ -216,6 +217,7 @@ def solve_plans(page: Page, plans: list[list[list[Any]]], settings: dict[str, An
         else:
             raise SolveError(f"Solio did not make the plan {plan_text(plan)}")
         print(f"Entered: {plan_text(plan)}")
+    live.step("Solving the chip plans")
     chip_plan_button(page).click()
     wait_for_plans(page, len(plans), int(settings.get("timeout", 600)) * 2)
     out = []
@@ -235,6 +237,7 @@ def solve_plans(page: Page, plans: list[list[list[Any]]], settings: dict[str, An
         else:
             raise SolveError(f"the plan {plan_text(found[0]['chips'])} is not shown in the tree")
         out.append(found[0] | {"weeks": weeks})
+        live.step(f"The solved plans: {plan_text(found[0]['chips'])}", new=len(out) == 1)
         live.look(page)
     if sorted(p["chips"] for p in out) != sorted(plans):
         raise SolveError("Solio solved other chip plans than asked for")
@@ -258,6 +261,8 @@ def plan_text(plan: list[list[Any]]) -> str:
 
 
 def run_compare(page: Page, settings: dict[str, Any], plans: list[list[list[Any]]], where: dict[str, int]) -> dict[str, Any]:
+    live.begin(6 if where else 4)
+    live.step("Checking your plan")
     clean_up(page)
     open_optimise_tab(page)
     if where:
@@ -271,6 +276,7 @@ def run_compare(page: Page, settings: dict[str, Any], plans: list[list[list[Any]
         if outside:
             raise WhatIfError(f"GW{outside[0]} is not in GW{gw}-{last}, the gameweeks Solio can plan now")
         if where:
+            live.step("Moving the matches to the gameweeks you chose")
             node = add_branches(page, now, 1)[0]
             _click(page, node)
             on_board(page, lambda: place(page, where, last))
@@ -283,6 +289,7 @@ def run_compare(page: Page, settings: dict[str, Any], plans: list[list[list[Any]
         raise
     finally:
         if where:
+            live.finish("Removing the branch and putting your plan back")
             clean_up(page)
 
 
@@ -347,6 +354,10 @@ def main() -> int:
         if args.live:
             live.start(page)
         data = run_compare(page, settings, own, where) if own else run(page, settings, chips, args.first, args.last, args.plans, fixtures, args.versions)
+    except live.Stopped:
+        clean_up(page)  # does nothing if that is already done
+        print("\nStopped.")
+        return STOPPED
     except WhatIfError as e:
         print(f"\nERROR: {e}")
         return 2

@@ -647,6 +647,12 @@ def on_board(page: Page, do):
             page.wait_for_timeout(500)
 
 
+def branch_name(branch: dict[str, Any]) -> str:
+    """What all versions in this branch have in common."""
+    first, *others = branch["leaves"]
+    return " + ".join(x for x in first if all(x in o for o in others)) or first[0]
+
+
 def build(page: Page, node: str, tree: dict[str, Any], last: int) -> None:
     """Make the branches after gameweek tree["after"], at or after `node`, and fill in tree["branches"][n]["node"/"name"]."""
     now = read_tree(page)
@@ -654,6 +660,7 @@ def build(page: Page, node: str, tree: dict[str, Any], last: int) -> None:
         node = _children(now, node)[0]
     made = add_branches(page, node, len(tree["branches"]))
     for branch, info in zip(tree["branches"], made):
+        live.step(f"Making the branches: {branch_name(branch)}", new=False)
         branch["node"], branch["name"] = info, read_tree(page)["nodes"][info]["lines"][-1]
         if len(made) > 1:
             set_weight(page, info, branch["weight"])
@@ -683,6 +690,7 @@ def verify(page: Page, tree: dict[str, Any], leaves: list[dict[str, Any]], last:
         if branch["next"]:
             verify(page, branch["next"], leaves, last)
             continue
+        live.step(f"Checking the branches: {branch_name(branch)}", new=False)
         _click(page, branch["node"])
         _projections(page, "players")
         page.get_by_placeholder(re.compile("^search", re.I)).last.fill("")  # the file only has the players found by the search
@@ -700,6 +708,7 @@ def verify(page: Page, tree: dict[str, Any], leaves: list[dict[str, Any]], last:
 
 # ---------------------------------------------------------------- putting the plan back
 
+STOPPED = 3  # exit code
 FULL = 19  # Solio's longest plan
 
 
@@ -723,6 +732,7 @@ def weeks_added(tree: dict[str, Any], keep: set[str]) -> int:
     return max(0, max(_gw(n) or 0 for n in tree["nodes"].values()) - max(last)) if any(last) else 0
 
 
+@live.no_stop()
 def clean_up(page: Page) -> None:
     """Remove every branch that was not there before, and check that the plan is the same. Never removes anything from the old plan."""
     if not STATE_FILE.exists():
@@ -840,6 +850,8 @@ def set_weights(page: Page, tree: dict[str, Any], new: dict[str, Any]) -> None:
 
 def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any], checks: bool, limit: int) -> dict[str, Any]:
     started = time.time()
+    live.begin(5 + checks)
+    live.step("Checking your plan")
     clean_up(page)  # left over from an interrupted run
     open_optimise_tab(page)
     save_state(page)
@@ -858,18 +870,24 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
 
     try:
         print("Making the branches...")
+        live.step("Making the branches")
         build(page, first, tree, end)
+        live.step("Checking the branches")
         verify(page, tree, leaves, end)
         built = time.time() - started
+        live.step("Solving: looking for the best plan")
         solve(page, first, settings)
         now, plans = read_result(page, first, tree)
         solved = time.time() - started - built
+        live.step("Solved. This is the plan", new=False)
         live.look(page)
         for plan in plans:
             plan["chance"] = next(leaf["chance"] for leaf in leaves if leaf["labels"] == plan["labels"])
         data = {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": end, "scenarios": [u["text"] for u in uncertainties],
                 "now": now, "branches": plans, "checks": [], "seconds": {"build": round(built), "solve": round(solved)}}
-        for n, option, chance in _checks(uncertainties) if checks else []:
+        extra = _checks(uncertainties) if checks else []
+        for i, (n, option, chance) in enumerate(extra, 1):
+            live.step(f"Would it change if this were certain? ({i} of {len(extra)}) {uncertainties[n]['options'][option]['label']}", new=i == 1)
             data["checks"] += _check(page, first, tree, uncertainties, (n, option, chance), settings, now, gw, end)
         data["seconds"]["total"] = round(time.time() - started)
         return data
@@ -877,6 +895,7 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
         _screenshot(page, "whatif_error")
         raise
     finally:
+        live.finish("Removing the branches and putting your plan back")
         clean_up(page)
 
 
@@ -961,6 +980,10 @@ def main() -> int:
             clean_up(page)
             return 0
         data = run(page, uncertainties, load_solver_settings(verbose=False), not args.no_checks, args.max)
+    except live.Stopped:
+        clean_up(page)  # does nothing if that is already done
+        print("\nStopped.")
+        return STOPPED
     except WhatIfError as e:
         print(f"\nERROR: {e}")
         return 2

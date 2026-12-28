@@ -43,6 +43,26 @@ class LiveTest(unittest.TestCase):
             live.stop()
             self.assertFalse(live.WATCH.exists() or live.FILE.exists())
 
+    def test_steps_and_stop(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(live, FILE=Path(d) / "a", WATCH=Path(d) / "b", STEP=Path(d) / "c", STOP=Path(d) / "d", EVERY_S=0.001):
+            page, said = Page(), lambda: live.STEP.read_text()
+            live.start(page)
+            live.begin(3)
+            live.step("One")
+            live.step("Two")
+            live.step("Still two", new=False)
+            self.assertEqual(said(), "Step 2 of 3: Still two")
+            live.STOP.touch()
+            with live.no_stop():
+                page.wait_for_timeout(1)  # putting the plan back is never interrupted
+            with self.assertRaises(live.Stopped):
+                page.wait_for_timeout(1)
+            page.wait_for_timeout(1)  # the clean-up afterwards goes on
+            live.finish("Removing")
+            self.assertEqual(said(), "Stopping: removing")
+            live.stop()
+            self.assertEqual(os.listdir(d), [])
+
 
 if __name__ == "__main__":
     unittest.main()

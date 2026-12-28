@@ -1,6 +1,10 @@
 """--live: save what the hidden browser shows in output/live.jpg while a run is going, so another program can show it.
-Only while someone is watching: that program touches output/live.watch. Nothing is changed in Solio."""
+Only while someone is watching: that program touches output/live.watch. Nothing is changed in Solio.
 
+output/live.txt says which step the run is at. If output/live.stop appears, the run stops at its next wait (Stopped), and what it made is removed
+as after an error. Whoever starts a run should remove an old live.stop first."""
+
+import contextlib
 import os
 import time
 
@@ -10,6 +14,8 @@ from .config import OUTPUT_DIR
 
 FILE = OUTPUT_DIR / "live.jpg"
 WATCH = OUTPUT_DIR / "live.watch"
+STEP = OUTPUT_DIR / "live.txt"
+STOP = OUTPUT_DIR / "live.stop"
 EVERY_S = 0.7
 AWAY_S = 6  # seconds without a request before the pictures stop
 WIDE = {"width": 2200, "height": 1200}
@@ -17,6 +23,14 @@ LOOK_S = 25  # how long the solved plan stays on the screen
 _on = False
 _showing = False
 _last = 0.0
+_steps = [0, 0]  # now, in total
+_may_stop = True
+_stopped = False
+
+
+class Stopped(BaseException):
+    """The user stopped the run. Not an Exception, so nothing takes it for a failure on the way out."""
+
 
 # Solio doesn't zoom in when the window grows. This only changes how the tree is drawn, and gives back how it was.
 FIT_JS = r"""() => {
@@ -38,6 +52,50 @@ def watched() -> bool:
         return time.time() - WATCH.stat().st_mtime < AWAY_S
     except OSError:
         return False
+
+
+def begin(total: int) -> None:
+    _steps[:] = [0, total]
+
+
+def step(text: str, new: bool = True) -> None:
+    """Say what the run is doing. new=False: still the same step."""
+    if not _on:
+        return
+    _steps[0] += new
+    _write(f"Step {_steps[0]} of {_steps[1]}: {text}")
+
+
+def finish(text: str) -> None:
+    """The last step, which also comes after an error or a stop."""
+    if _on:
+        _steps[0] = _steps[1]
+        _write(f"Stopping: {text[0].lower()}{text[1:]}" if _stopped else f"Step {_steps[0]} of {_steps[1]}: {text}")
+
+
+def _write(text: str) -> None:
+    with contextlib.suppress(OSError):
+        temp = STEP.with_suffix(".new")
+        temp.write_text(text, encoding="utf-8")
+        os.replace(temp, STEP)
+
+
+@contextlib.contextmanager
+def no_stop():
+    """For putting the plan back: that must never be interrupted."""
+    global _may_stop
+    before, _may_stop = _may_stop, False
+    try:
+        yield
+    finally:
+        _may_stop = before
+
+
+def check_stop() -> None:
+    global _stopped
+    if _on and _may_stop and not _stopped and STOP.exists():  # only once: the clean-up afterwards waits too
+        _stopped = True
+        raise Stopped
 
 
 def check(page: Page) -> None:
@@ -64,16 +122,18 @@ def check(page: Page) -> None:
 
 
 def start(page: Page) -> None:
-    """From now on, every wait on this page also makes pictures if someone is watching."""
-    global _on, _last
-    _on, _last = True, float("-inf")
+    """From now on, every wait on this page also makes pictures if someone is watching, and looks if the run should stop."""
+    global _on, _last, _stopped
+    _on, _last, _stopped = True, float("-inf"), False
     wait = page.wait_for_timeout
 
     def wait_and_check(ms: float) -> None:
         end = time.monotonic() + ms / 1000
+        check_stop()
         check(page)
         while (left := end - time.monotonic()) > 0:
             wait(min(left, EVERY_S) * 1000)
+            check_stop()
             check(page)
 
     page.wait_for_timeout = wait_and_check
@@ -110,5 +170,5 @@ def look(page: Page) -> None:
 def stop() -> None:
     global _on, _showing
     _on = _showing = False
-    FILE.unlink(missing_ok=True)
-    WATCH.unlink(missing_ok=True)
+    for f in (FILE, WATCH, STEP, STOP):
+        f.unlink(missing_ok=True)

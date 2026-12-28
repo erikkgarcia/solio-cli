@@ -202,7 +202,7 @@ src/solio_cli/
   insight.py    # next-best moves, biggest bets and weak spots (part of `solio`)
   extras.py     # fixture projections and set-piece takers (part of `solio`)
   chips.py      # `solio-chips`, compares chip plans
-  live.py       # `--live` for solio-whatif/solio-chips: pictures of the browser in output/live.jpg while someone is watching
+  live.py       # `--live` for solio-whatif/solio-chips: pictures of the browser in output/live.jpg while someone is watching, the step in output/live.txt, and stopping with output/live.stop
   market.py     # `solio-market`, reads the market data page
   fixtures.py   # the fixture board: matches that may move
   whatif.py     # `solio-whatif`, branches for uncertain players and teams
