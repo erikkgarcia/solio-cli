@@ -90,6 +90,7 @@ uv run solio-parse               # print the most recent saved result
 uv run solio-settings            # show the settings file
 uv run solio-chips               # let Solio make and compare chip plans (a few minutes, only drafts)
 uv run solio-chips --fixtures "FUL-LIV or IPS-CRY moves from GW30"   # the same for each likely way matches can move, one at a time
+uv run solio-chips --compare "WC32 BB34 TC35 FH29" --compare "WC21 FH24 TC25 BB35" --match "FUL-LIV GW25"   # your own chip plans, with the transfers
 uv run solio-whatif "Haaland out GW18-22: 15%"   # best move now when the future is uncertain, see below
 uv run solio-market              # save expected goals and clean sheet odds per match (read-only)
 ```

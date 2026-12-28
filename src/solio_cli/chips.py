@@ -7,6 +7,11 @@ With --fixtures, matches that may move are taken into account:
 There are often too many combinations, so the --versions that represent them best are solved, one at a time. (Solio can make chip plans across
 branches, but with three branches it was not done after 25 minutes.) The moved matches are saved in the account while this runs and put back
 afterwards, like `solio-whatif` does. "plans" is then the likeliest version, and "versions" has all: [{"chance", "labels", "where", "plans"}].
+With --compare, your own chip plans are solved instead, with the transfers of every week:
+  solio-chips --compare "WC32 BB34 TC35 FH29" --compare "WC21 FH24 TC25 BB35" --match "FUL-LIV GW25" --match "MCI-MUN GW35"
+--match puts a match that may move in one gameweek (the others stay where Solio has them). Result: output/compare_<time>.json = {"created",
+"gameweek", "last", "where", "plans": [{"chips", "points", "weeks": {"19": {"moves": [[out, in]], "chip": "WC" or null, "new": players changed by it}}}]}
+
 Result: output/chips_<time>.json = {"created", "gameweeks", "plans": [{"chips": [["BB", 25], ...], "points", "risk"}]}
 """
 
@@ -28,7 +33,7 @@ from .login import open_solio
 from .main import _alert
 from .settings import load_solver_settings
 from .fixtures import place
-from .whatif import (WhatIfError, _click, _gw, add_branches, clean_up, combine, first_plan_node, on_board, parse, read_tree, reduce,
+from .whatif import (PLANS_JS, WhatIfError, _click, _gw, add_branches, clean_up, combine, first_plan_node, on_board, parse, read_tree, reduce,
                      save_state, tidy, within)
 from .solve import EXTRACT_JS, SolveError, _screenshot, apply_settings, open_optimise_tab
 
@@ -57,7 +62,8 @@ def parse_rows(rows: list[list[str]]) -> list[dict[str, Any]]:
     return sorted(plans, key=lambda p: -p["points"])
 
 
-def set_eligible(page: Page, chips: list[str], first: int, last: int) -> None:
+def _chip_window(page: Page):
+    """Solio's window with the gameweeks for each chip, with none selected."""
     page.get_by_role("button", name=re.compile("^customise$", re.I)).click()
     window = page.get_by_role("dialog").last
     window.get_by_text(re.compile("eligible gameweeks", re.I)).wait_for(timeout=10000)
@@ -67,6 +73,11 @@ def set_eligible(page: Page, chips: list[str], first: int, last: int) -> None:
     for i in range(len(CHIPS)):
         nones.nth(i).click()
         page.wait_for_timeout(150)
+    return window
+
+
+def set_eligible(page: Page, chips: list[str], first: int, last: int) -> None:
+    window = _chip_window(page)
     found = 0
     for gw in range(first, last + 1):
         weeks = window.get_by_role("button", name=str(gw), exact=True)
@@ -156,6 +167,121 @@ def run(page: Page, settings: dict[str, Any], chips: list[str], first: int, last
         clean_up(page)
 
 
+def parse_plan(text: str) -> list[list[Any]]:
+    """"wc32, bb 34 TC GW35" -> [["WC", 32], ["BB", 34], ["TC", 35]], by gameweek."""
+    left = re.sub(r"[,;/·]", " ", text)
+    found = re.findall(r"\b(WC|FH|BB|TC)\s*(?:GW\s*)?(\d{1,2})\b", left, re.I)
+    rest = re.sub(r"\b(WC|FH|BB|TC)\s*(?:GW\s*)?(\d{1,2})\b", "", left, flags=re.I).strip()
+    plan = sorted(([c.upper(), int(g)] for c, g in found), key=lambda x: x[1])
+    if not plan or rest:
+        raise WhatIfError(f"write a chip plan like \"WC32 BB34 TC35 FH29\", not \"{text}\"")
+    if len({c for c, _ in plan}) < len(plan) or len({g for _, g in plan}) < len(plan):
+        raise WhatIfError(f"use every chip once, and one chip per gameweek, in \"{text}\"")
+    return plan
+
+
+def parse_match(text: str) -> tuple[str, int]:
+    m = re.fullmatch(r"\s*([A-Z]{3}-[A-Z]{3})\s+GW(\d{1,2})\s*", text)
+    if not m:
+        raise WhatIfError(f"write a match like \"FUL-LIV GW25\", not \"{text}\"")
+    return m[1], int(m[2])
+
+
+def _weeks_shown(page: Page) -> dict[str, dict[str, Any]]:
+    """The solved plan in the tree: {gameweek: {"moves", "chip", "new"}}."""
+    tree, moves, out = read_tree(page), page.evaluate(PLANS_JS), {}
+    for i, node in tree["nodes"].items():
+        gw = _gw(node)
+        if gw:
+            chip = next((x for x in node["lines"] if x in CHIPS), None)
+            changed = next((int(m[1]) for x in node["lines"] if (m := re.fullmatch(r"(\d+)/15", x))), None)
+            out[str(gw)] = {"moves": moves.get(i, []), "chip": chip, "new": changed if chip in ("WC", "FH") else None}
+    return dict(sorted(out.items(), key=lambda x: int(x[0])))
+
+
+def solve_plans(page: Page, plans: list[list[list[Any]]], settings: dict[str, Any]) -> list[dict[str, Any]]:
+    """Enter every plan by allowing each chip in one gameweek only, solve them together, and read the transfers."""
+    for n, plan in enumerate(plans, 1):
+        set_weeks(page, plan)
+        page.get_by_role("button", name=re.compile("auto generate|generate more", re.I)).first.click()
+        page.wait_for_timeout(3000)
+        for _ in range(240):
+            button = chip_plan_button(page)
+            if button.count() and button.is_enabled() and re.search(r"\d+", button.inner_text()).group() == str(n):
+                break
+            page.wait_for_timeout(2000)
+        else:
+            raise SolveError(f"Solio did not make the plan {plan_text(plan)}")
+        print(f"Entered: {plan_text(plan)}")
+    chip_plan_button(page).click()
+    wait_for_plans(page, len(plans), int(settings.get("timeout", 600)) * 2)
+    out = []
+    for cells in page.evaluate(ROWS_JS):
+        found = parse_rows([cells])
+        if not found:
+            continue
+        name = re.match(r"#\d+", cells[1]).group()
+        row = page.locator("tr", has_text=re.compile(rf"^\s*{name}\D")).first
+        for n in range(24):
+            if n % 6 == 0:  # clicking a row that is already chosen hides the plan, so click again when it doesn't show
+                row.locator("td").nth(5).click()
+            page.wait_for_timeout(1000)
+            weeks = _weeks_shown(page)
+            if [[w["chip"], int(g)] for g, w in weeks.items() if w["chip"]] == found[0]["chips"]:
+                break
+        else:
+            raise SolveError(f"the plan {plan_text(found[0]['chips'])} is not shown in the tree")
+        out.append(found[0] | {"weeks": weeks})
+    if sorted(p["chips"] for p in out) != sorted(plans):
+        raise SolveError("Solio solved other chip plans than asked for")
+    return sorted(out, key=lambda p: -p["points"])
+
+
+def set_weeks(page: Page, plan: list[list[Any]]) -> None:
+    window = _chip_window(page)
+    for chip, gw in plan:
+        week = window.get_by_role("button", name=str(gw), exact=True)
+        if week.count() != len(CHIPS):
+            raise SolveError(f"GW{gw} is outside Solio's horizon")
+        week.nth(CHIPS.index(chip)).click()
+        page.wait_for_timeout(100)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(500)
+
+
+def plan_text(plan: list[list[Any]]) -> str:
+    return " ".join(f"{c}{g}" for c, g in plan)
+
+
+def run_compare(page: Page, settings: dict[str, Any], plans: list[list[list[Any]]], where: dict[str, int]) -> dict[str, Any]:
+    clean_up(page)
+    open_optimise_tab(page)
+    if where:
+        save_state(page)
+    try:
+        apply_settings(page, settings)
+        tree = read_tree(page)
+        now = first_plan_node(tree)
+        gw, last = _gw(tree["nodes"][now]), max(_gw(n) or 0 for n in tree["nodes"].values())
+        outside = [g for g in (*where.values(), *(g for plan in plans for _, g in plan)) if not gw <= g <= last]
+        if outside:
+            raise WhatIfError(f"GW{outside[0]} is not in GW{gw}-{last}, the gameweeks Solio can plan now")
+        if where:
+            node = add_branches(page, now, 1)[0]
+            _click(page, node)
+            on_board(page, lambda: place(page, where, last))
+            _click(page, now)
+            apply_settings(page, settings)
+        return {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": last, "where": where,
+                "plans": solve_plans(page, plans, settings)}
+    except Exception:
+        _screenshot(page, "chips_error")
+        raise
+    finally:
+        if where:
+            clean_up(page)
+
+
 def compare(page: Page, settings: dict[str, Any], chips: list[str], first: int, last: int, wanted: int) -> dict[str, Any]:
     set_eligible(page, chips, first, last)
     started = time.time()
@@ -183,6 +309,9 @@ def main() -> int:
     ap.add_argument("--plans", type=int, default=10, help="How many plans to compare (default 10)")
     ap.add_argument("--fixtures", action="append", default=[], help="A match that may move, see above (can be repeated)")
     ap.add_argument("--versions", type=int, default=4, help="With --fixtures: how many combinations to solve (default 4)")
+    ap.add_argument("--compare", action="append", default=[], metavar="plan", help="Your own chip plan, see above (repeat for 2-4 plans)")
+    ap.add_argument("--match", action="append", default=[], help="With --compare: where a match that may move is played")
+    ap.add_argument("--show", action="store_true", help="With --compare: only check what is asked for, don't open Solio")
     ap.add_argument("--no-notify", action="store_true", help="Don't send an alert when it fails")
     args = ap.parse_args()
     chips = [c.strip().upper() for c in args.chips.split(",") if c.strip()]
@@ -194,12 +323,26 @@ def main() -> int:
             raise WhatIfError("--fixtures is only for matches")
     except WhatIfError as e:
         ap.error(str(e))
+    try:
+        own = [parse_plan(p) for p in args.compare]
+        where = dict(parse_match(m) for m in args.match)
+        if own and (len(own) > 4 or len({plan_text(p) for p in own}) < len(own)):
+            raise WhatIfError("compare up to 4 different chip plans")
+    except WhatIfError as e:
+        print(f"ERROR: {e}")
+        return 2
+    if own and args.show:
+        print("\n".join(f"Plan: {plan_text(p)}" for p in own))
+        return 0
     settings = load_solver_settings() | {"horizon_weeks": 19}
     playwright, context = create_browser_context(headless=True)
     page = context.pages[0] if context.pages else context.new_page()
     try:
         open_solio(page)
-        data = run(page, settings, chips, args.first, args.last, args.plans, fixtures, args.versions)
+        data = run_compare(page, settings, own, where) if own else run(page, settings, chips, args.first, args.last, args.plans, fixtures, args.versions)
+    except WhatIfError as e:
+        print(f"\nERROR: {e}")
+        return 2
     except Exception as e:
         _screenshot(page, "chips_error")
         print(f"\nERROR: {type(e).__name__}: {e}")
@@ -208,7 +351,7 @@ def main() -> int:
     finally:
         context.close()
         playwright.stop()
-    file = OUTPUT_DIR / f"chips_{datetime.now():%Y%m%d_%H%M%S}.json"
+    file = OUTPUT_DIR / f"{'compare' if own else 'chips'}_{datetime.now():%Y%m%d_%H%M%S}.json"
     file.write_text(json.dumps(data, indent=2), encoding="utf-8")
     print(f"Saved: {file}\n")
     for v in data.get("versions", []):

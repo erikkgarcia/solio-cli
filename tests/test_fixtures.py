@@ -1,6 +1,6 @@
 import unittest
 
-from solio_cli.chips import parse_rows
+from solio_cli.chips import parse_match, parse_plan, parse_rows
 from solio_cli.fixtures import _is_right
 from solio_cli.whatif import WhatIfError, combine, make_tree, parse, reduce, tidy, weeks_added, within
 
@@ -77,6 +77,15 @@ class Fixtures(unittest.TestCase):
     def test_chips_in_different_weeks_per_branch(self):
         cells = ["", "#1", "18–36", "1286.0", "±63", "FH29,30 WC31 TC32 BB36", "", "", ""]
         self.assertEqual(parse_rows([cells])[0]["chips"], [["FH", 29], ["FH", 30], ["WC", 31], ["TC", 32], ["BB", 36]])
+
+    def test_own_chip_plan(self):
+        want = [["FH", 29], ["WC", 32], ["BB", 34], ["TC", 35]]
+        for text in ("WC32 BB34 TC35 FH29", "fh29, wc 32 / bb GW34; TC gw35"):
+            self.assertEqual(parse_plan(text), want)
+        for bad in ("", "WC32 banana", "WC32 WC33", "WC32 BB32", "XX20"):
+            with self.assertRaises(WhatIfError, msg=bad):
+                parse_plan(bad)
+        self.assertEqual(parse_match("FUL-LIV GW25"), ("FUL-LIV", 25))
 
 
 if __name__ == "__main__":
