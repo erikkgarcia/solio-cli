@@ -1,4 +1,5 @@
-"""--live: save what the hidden browser shows in output/live.jpg while a run is going, so another program can show it. Nothing is changed in Solio."""
+"""--live: save what the hidden browser shows in output/live.jpg while a run is going, so another program can show it.
+Only while someone is watching: that program touches output/live.watch. Nothing is changed in Solio."""
 
 import base64
 import os
@@ -9,9 +10,13 @@ from playwright.sync_api import Page
 from .config import OUTPUT_DIR
 
 FILE = OUTPUT_DIR / "live.jpg"
+WATCH = OUTPUT_DIR / "live.watch"
+AWAY_S = 6  # seconds without a request before the pictures stop
 WIDE = {"width": 2200, "height": 1200}
 LOOK_S = 25  # how long the solved plan stays on the screen
-_on = False
+_session = None
+_showing = False
+_last = 0.0
 
 # Solio doesn't zoom in when the window grows. This only changes how the tree is drawn, and gives back how it was.
 FIT_JS = r"""() => {
@@ -27,34 +32,69 @@ FIT_JS = r"""() => {
 }"""
 
 
-def start(page: Page) -> None:
-    """Never stops a run."""
-    global _on
+def watched() -> bool:
+    """Whoever shows the picture touches WATCH each time it is asked for."""
     try:
-        session = page.context.new_cdp_session(page)
-        last = [0.0]
+        return time.time() - WATCH.stat().st_mtime < AWAY_S
+    except OSError:
+        return False
 
-        def frame(event):
-            try:
-                if time.time() - last[0] > 0.4:
-                    last[0] = time.time()
-                    temp = FILE.with_suffix(".tmp")
-                    temp.write_bytes(base64.b64decode(event["data"]))
-                    os.replace(temp, FILE)
-                session.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
-            except Exception:  # the page is closing
-                pass
 
-        session.on("Page.screencastFrame", frame)
-        session.send("Page.startScreencast", {"format": "jpeg", "quality": 70, "maxWidth": 2200, "maxHeight": 1500})
-        _on = True
+def _frame(event) -> None:
+    global _last
+    try:
+        if _showing and time.time() - _last > 0.4:
+            _last = time.time()
+            temp = FILE.with_suffix(".tmp")
+            temp.write_bytes(base64.b64decode(event["data"]))
+            os.replace(temp, FILE)
+        _session.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
+    except Exception:  # the page is closing
+        pass
+
+
+def check() -> None:
+    """Start or stop the pictures, depending on whether someone is watching. Never stops a run."""
+    global _showing, _last
+    if _session is None or watched() == _showing:
+        return
+    try:
+        if _showing:
+            _showing = False
+            _session.send("Page.stopScreencast")
+            FILE.unlink(missing_ok=True)
+        else:
+            _showing, _last = True, 0.0
+            _session.send("Page.startScreencast", {"format": "jpeg", "quality": 70, "maxWidth": 2200, "maxHeight": 1500})
     except Exception as e:
         print(f"(No live picture: {type(e).__name__})")
 
 
+def start(page: Page) -> None:
+    """From now on, every wait on this page also checks if someone is watching. Never stops a run."""
+    global _session
+    try:
+        _session = page.context.new_cdp_session(page)
+        _session.on("Page.screencastFrame", _frame)
+    except Exception as e:
+        print(f"(No live picture: {type(e).__name__})")
+        return
+    wait = page.wait_for_timeout
+
+    def wait_and_check(ms: float) -> None:
+        end = time.monotonic() + ms / 1000
+        check()
+        while (left := end - time.monotonic()) > 0:
+            wait(min(left, 1) * 1000)
+            check()
+
+    page.wait_for_timeout = wait_and_check
+    check()
+
+
 def look(page: Page) -> None:
-    """Leave the solved plan on the screen for a moment, with the plan tree over the whole width."""
-    if not _on:
+    """Leave the solved plan on the screen for a moment, with the plan tree over the whole width. Only if someone is watching."""
+    if not _showing:
         return
     size, closed, old = page.viewport_size, False, None
     try:
@@ -63,7 +103,10 @@ def look(page: Page) -> None:
         page.set_viewport_size(WIDE)
         page.wait_for_timeout(1000)
         old = page.evaluate(FIT_JS)
-        page.wait_for_timeout(LOOK_S * 1000)
+        for _ in range(LOOK_S):
+            if not _showing:  # they left
+                break
+            page.wait_for_timeout(1000)
     except Exception as e:
         print(f"(The plan could not be shown large: {type(e).__name__})")
     finally:
@@ -77,6 +120,7 @@ def look(page: Page) -> None:
 
 
 def stop() -> None:
-    global _on
-    _on = False
+    global _session, _showing
+    _session, _showing = None, False
     FILE.unlink(missing_ok=True)
+    WATCH.unlink(missing_ok=True)

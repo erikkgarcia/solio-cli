@@ -927,7 +927,7 @@ def main() -> int:
     load_dotenv()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("scenarios", nargs="*", help="uncertainties, see above")
-    ap.add_argument("--live", action="store_true", help="save what the hidden browser shows in output/live.jpg during the run")
+    ap.add_argument("--live", action="store_true", help="save what the hidden browser shows in output/live.jpg while output/live.watch is being touched")
     ap.add_argument("--show", action="store_true", help="only show the branches, don't open Solio")
     ap.add_argument("--from", type=int, default=0, dest="gw", metavar="gw", help="with --show: the coming gameweek")
     ap.add_argument("--no-checks", action="store_true", help="don't check whether other percentages change the move (faster)")

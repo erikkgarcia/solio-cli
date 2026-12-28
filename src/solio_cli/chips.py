@@ -315,7 +315,7 @@ def main() -> int:
     ap.add_argument("--versions", type=int, default=4, help="With --fixtures: how many combinations to solve (default 4)")
     ap.add_argument("--compare", action="append", default=[], metavar="plan", help="Your own chip plan, see above (repeat for 2-4 plans)")
     ap.add_argument("--match", action="append", default=[], help="With --compare: where a match that may move is played")
-    ap.add_argument("--live", action="store_true", help="save what the hidden browser shows in output/live.jpg during the run")
+    ap.add_argument("--live", action="store_true", help="save what the hidden browser shows in output/live.jpg while output/live.watch is being touched")
     ap.add_argument("--show", action="store_true", help="With --compare: only check what is asked for, don't open Solio")
     ap.add_argument("--no-notify", action="store_true", help="Don't send an alert when it fails")
     args = ap.parse_args()
