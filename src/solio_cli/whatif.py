@@ -951,7 +951,7 @@ def main() -> int:
         print(f"ERROR: {e}")
         return 2
 
-    playwright, context = create_browser_context(headless=True)
+    playwright, context = create_browser_context(headless=True, sharp=args.live)
     page = context.pages[0] if context.pages else context.new_page()
     try:
         open_solio(page)

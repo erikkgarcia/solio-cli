@@ -47,21 +47,22 @@ def _unlock_profile(*_) -> None:
         _lock = None
 
 
-def create_browser_context(headless: bool = True, wait_s: float = 1500) -> tuple[Playwright, BrowserContext]:
+def create_browser_context(headless: bool = True, wait_s: float = 1500, sharp: bool = False) -> tuple[Playwright, BrowserContext]:
     """Start Chromium with the persistent profile (keeps the Solio login).
 
     Waits up to wait_s seconds for another run to finish, then raises ProfileBusy.
+    sharp: pictures with twice as many pixels each way, for live.py. The page itself is laid out the same.
     Returns (playwright, context); the caller must close both.
     """
     _lock_profile(wait_s)
     try:
-        return _launch(headless)
+        return _launch(headless, sharp)
     except BaseException:
         _unlock_profile()
         raise
 
 
-def _launch(headless: bool) -> tuple[Playwright, BrowserContext]:
+def _launch(headless: bool, sharp: bool = False) -> tuple[Playwright, BrowserContext]:
     print(f"Using persistent Chrome profile at: {CHROME_PROFILE_DIR}")
     p = sync_playwright().start()
     context = p.chromium.launch_persistent_context(
@@ -69,6 +70,7 @@ def _launch(headless: bool) -> tuple[Playwright, BrowserContext]:
         executable_path=SYSTEM_CHROMIUM,
         headless=headless,
         viewport=VIEWPORT,
+        device_scale_factor=2 if sharp else 1,
         args=[
             "--disable-blink-features=AutomationControlled",
             "--no-sandbox",

@@ -1,7 +1,6 @@
 """--live: save what the hidden browser shows in output/live.jpg while a run is going, so another program can show it.
 Only while someone is watching: that program touches output/live.watch. Nothing is changed in Solio."""
 
-import base64
 import os
 import time
 
@@ -11,10 +10,11 @@ from .config import OUTPUT_DIR
 
 FILE = OUTPUT_DIR / "live.jpg"
 WATCH = OUTPUT_DIR / "live.watch"
+EVERY_S = 0.7
 AWAY_S = 6  # seconds without a request before the pictures stop
 WIDE = {"width": 2200, "height": 1200}
 LOOK_S = 25  # how long the solved plan stays on the screen
-_session = None
+_on = False
 _showing = False
 _last = 0.0
 
@@ -40,56 +40,44 @@ def watched() -> bool:
         return False
 
 
-def _frame(event) -> None:
-    global _last
-    try:
-        if _showing and time.time() - _last > 0.4:
-            _last = time.time()
-            temp = FILE.with_suffix(".tmp")
-            temp.write_bytes(base64.b64decode(event["data"]))
-            os.replace(temp, FILE)
-        _session.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
-    except Exception:  # the page is closing
-        pass
-
-
-def check() -> None:
-    """Start or stop the pictures, depending on whether someone is watching. Never stops a run."""
+def check(page: Page) -> None:
+    """Make a new picture if someone is watching. Never stops a run."""
     global _showing, _last
-    if _session is None or watched() == _showing:
+    if not _on:
         return
-    try:
+    if not watched():
         if _showing:
             _showing = False
-            _session.send("Page.stopScreencast")
             FILE.unlink(missing_ok=True)
-        else:
-            _showing, _last = True, 0.0
-            _session.send("Page.startScreencast", {"format": "jpeg", "quality": 70, "maxWidth": 2200, "maxHeight": 1500})
+        return
+    _showing = True
+    if time.monotonic() - _last < EVERY_S:
+        return
+    try:
+        temp = FILE.with_suffix(".tmp")
+        # not Chrome's own screencast: that can't be sharper than the page's normal size
+        temp.write_bytes(page.screenshot(type="jpeg", quality=75, timeout=5000))
+        os.replace(temp, FILE)
     except Exception as e:
         print(f"(No live picture: {type(e).__name__})")
+    _last = time.monotonic()
 
 
 def start(page: Page) -> None:
-    """From now on, every wait on this page also checks if someone is watching. Never stops a run."""
-    global _session
-    try:
-        _session = page.context.new_cdp_session(page)
-        _session.on("Page.screencastFrame", _frame)
-    except Exception as e:
-        print(f"(No live picture: {type(e).__name__})")
-        return
+    """From now on, every wait on this page also makes pictures if someone is watching."""
+    global _on, _last
+    _on, _last = True, float("-inf")
     wait = page.wait_for_timeout
 
     def wait_and_check(ms: float) -> None:
         end = time.monotonic() + ms / 1000
-        check()
+        check(page)
         while (left := end - time.monotonic()) > 0:
-            wait(min(left, 1) * 1000)
-            check()
+            wait(min(left, EVERY_S) * 1000)
+            check(page)
 
     page.wait_for_timeout = wait_and_check
-    check()
+    check(page)
 
 
 def look(page: Page) -> None:
@@ -120,7 +108,7 @@ def look(page: Page) -> None:
 
 
 def stop() -> None:
-    global _session, _showing
-    _session, _showing = None, False
+    global _on, _showing
+    _on = _showing = False
     FILE.unlink(missing_ok=True)
     WATCH.unlink(missing_ok=True)

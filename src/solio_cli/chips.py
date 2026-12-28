@@ -340,7 +340,7 @@ def main() -> int:
         print("\n".join(f"Plan: {plan_text(p)}" for p in own))
         return 0
     settings = load_solver_settings() | {"horizon_weeks": 19}
-    playwright, context = create_browser_context(headless=True)
+    playwright, context = create_browser_context(headless=True, sharp=args.live)
     page = context.pages[0] if context.pages else context.new_page()
     try:
         open_solio(page)
