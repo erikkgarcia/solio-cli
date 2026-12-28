@@ -10,7 +10,7 @@ afterwards, like `solio-whatif` does. "plans" is then the likeliest version, and
 With --compare, your own chip plans are solved instead, with the transfers of every week:
   solio-chips --compare "WC32 BB34 TC35 FH29" --compare "WC21 FH24 TC25 BB35" --match "FUL-LIV GW25" --match "MCI-MUN GW35"
 --match puts a match that may move in one gameweek (the others stay where Solio has them). Result: output/compare_<time>.json = {"created",
-"gameweek", "last", "where", "plans": [{"chips", "points", "weeks": {"19": {"moves": [[out, in]], "chip": "WC" or null, "new": players changed by it}}}]}
+"gameweek", "last", "where", "plans": [{"chips", "points", "weeks": {"19": {"moves": [[out, in]], "chip": "WC" or null, "new": players changed by it, "points"}}}]}
 
 Result: output/chips_<time>.json = {"created", "gameweeks", "plans": [{"chips": [["BB", 25], ...], "points", "risk"}]}
 """
@@ -29,6 +29,7 @@ from playwright.sync_api import Page
 from .base_team import CHIPS, BaseTeamError, chip_plan_button
 from .browser import create_browser_context
 from .config import OUTPUT_DIR
+from . import live
 from .login import open_solio
 from .main import _alert
 from .settings import load_solver_settings
@@ -195,7 +196,9 @@ def _weeks_shown(page: Page) -> dict[str, dict[str, Any]]:
         if gw:
             chip = next((x for x in node["lines"] if x in CHIPS), None)
             changed = next((int(m[1]) for x in node["lines"] if (m := re.fullmatch(r"(\d+)/15", x))), None)
-            out[str(gw)] = {"moves": moves.get(i, []), "chip": chip, "new": changed if chip in ("WC", "FH") else None}
+            at = node["lines"].index("pts") if "pts" in node["lines"] else 0
+            points = float(node["lines"][at - 1]) if at and re.fullmatch(r"\d+(\.\d+)?", node["lines"][at - 1]) else None
+            out[str(gw)] = {"moves": moves.get(i, []), "chip": chip, "new": changed if chip in ("WC", "FH") else None, "points": points}
     return dict(sorted(out.items(), key=lambda x: int(x[0])))
 
 
@@ -232,6 +235,7 @@ def solve_plans(page: Page, plans: list[list[list[Any]]], settings: dict[str, An
         else:
             raise SolveError(f"the plan {plan_text(found[0]['chips'])} is not shown in the tree")
         out.append(found[0] | {"weeks": weeks})
+        live.look(page)
     if sorted(p["chips"] for p in out) != sorted(plans):
         raise SolveError("Solio solved other chip plans than asked for")
     return sorted(out, key=lambda p: -p["points"])
@@ -311,6 +315,7 @@ def main() -> int:
     ap.add_argument("--versions", type=int, default=4, help="With --fixtures: how many combinations to solve (default 4)")
     ap.add_argument("--compare", action="append", default=[], metavar="plan", help="Your own chip plan, see above (repeat for 2-4 plans)")
     ap.add_argument("--match", action="append", default=[], help="With --compare: where a match that may move is played")
+    ap.add_argument("--live", action="store_true", help="save what the hidden browser shows in output/live.jpg during the run")
     ap.add_argument("--show", action="store_true", help="With --compare: only check what is asked for, don't open Solio")
     ap.add_argument("--no-notify", action="store_true", help="Don't send an alert when it fails")
     args = ap.parse_args()
@@ -339,6 +344,8 @@ def main() -> int:
     page = context.pages[0] if context.pages else context.new_page()
     try:
         open_solio(page)
+        if args.live:
+            live.start(page)
         data = run_compare(page, settings, own, where) if own else run(page, settings, chips, args.first, args.last, args.plans, fixtures, args.versions)
     except WhatIfError as e:
         print(f"\nERROR: {e}")
@@ -349,6 +356,7 @@ def main() -> int:
         _alert("chip plans failed", f"{type(e).__name__}: {e}\n\nThe normal runs are not affected.", not args.no_notify)
         return 1
     finally:
+        live.stop()
         context.close()
         playwright.stop()
     file = OUTPUT_DIR / f"{'compare' if own else 'chips'}_{datetime.now():%Y%m%d_%H%M%S}.json"

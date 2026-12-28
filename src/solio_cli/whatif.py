@@ -42,6 +42,7 @@ from playwright.sync_api import Page
 from .browser import create_browser_context
 from .config import OUTPUT_DIR
 from .fixtures import BoardError, misplaced, open_board, place, saved_chances
+from . import live
 from .login import open_solio
 from .settings import load_solver_settings
 from .solve import SolveError, _screenshot, _set_slider, apply_settings, click_optimise, open_optimise_tab, set_horizon, wait_for_completion
@@ -863,6 +864,7 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
         solve(page, first, settings)
         now, plans = read_result(page, first, tree)
         solved = time.time() - started - built
+        live.look(page)
         for plan in plans:
             plan["chance"] = next(leaf["chance"] for leaf in leaves if leaf["labels"] == plan["labels"])
         data = {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": end, "scenarios": [u["text"] for u in uncertainties],
@@ -925,6 +927,7 @@ def main() -> int:
     load_dotenv()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("scenarios", nargs="*", help="uncertainties, see above")
+    ap.add_argument("--live", action="store_true", help="save what the hidden browser shows in output/live.jpg during the run")
     ap.add_argument("--show", action="store_true", help="only show the branches, don't open Solio")
     ap.add_argument("--from", type=int, default=0, dest="gw", metavar="gw", help="with --show: the coming gameweek")
     ap.add_argument("--no-checks", action="store_true", help="don't check whether other percentages change the move (faster)")
@@ -952,6 +955,8 @@ def main() -> int:
     page = context.pages[0] if context.pages else context.new_page()
     try:
         open_solio(page)
+        if args.live:
+            live.start(page)
         if args.clean:
             clean_up(page)
             return 0
@@ -963,6 +968,7 @@ def main() -> int:
         print(f"\nERROR: {type(e).__name__}: {e}")
         return 1
     finally:
+        live.stop()
         context.close()
         playwright.stop()
     file = OUTPUT_DIR / f"whatif_{datetime.now():%Y%m%d_%H%M%S}.json"

@@ -171,12 +171,12 @@ def wait_for_completion(page: Page, timeout_s: int) -> None:
     running = page.get_by_text(re.compile(r"^running$", re.I))
     failed = page.get_by_text(re.compile(r"^(failed|error)$", re.I))
     while time.time() - start < timeout_s:
-        time.sleep(2)
+        page.wait_for_timeout(2000)  # unlike time.sleep, this lets --live go on
         if failed.count():
             raise SolveError("Solio reports the solve FAILED")
         if complete.count() and not running.count():
             print(f"Solve complete after {time.time() - start:.0f} s.")
-            time.sleep(2)  # let the tree finish drawing
+            page.wait_for_timeout(2000)  # let the tree finish drawing
             return
     raise SolveError(f"Solve did not finish within {timeout_s} s")
 
