@@ -756,15 +756,29 @@ def _remember(branches: list[str]) -> None:
         _write_state(state)
 
 
-def _below(tree: dict[str, Any], tops: set[str]) -> set[str]:
-    """These nodes and everything after them."""
-    found, todo = set(), list(tops)
+def _below(tree: dict[str, Any], tops: set[str], stop: set[str] = frozenset()) -> set[str]:
+    """These nodes and everything after them, but not `stop` and what comes after those."""
+    found, todo = set(stop), list(tops)
     while todo:
         node = todo.pop()
         if node not in found:
             found.add(node)
             todo += _children(tree, node)
-    return found
+    return found - stop
+
+
+def _without_others(tree: dict[str, Any], keep: set[str]) -> dict[str, Any]:
+    """The shape of the plan when everything that is not in `keep` is left out, and the ends are joined."""
+    edges = []
+    for a in keep & set(tree["nodes"]):
+        todo = _children(tree, a)
+        while todo:
+            b = todo.pop()
+            if b in keep:
+                edges.append([a, b])
+            else:
+                todo += _children(tree, b)
+    return {"nodes": sorted(keep & set(tree["nodes"])), "edges": sorted(edges)}
 
 
 def weeks_added(tree: dict[str, Any], keep: set[str]) -> int:
@@ -787,7 +801,12 @@ def clean_up(page: Page) -> None:
     page.locator(".react-flow__node-planNode").first.wait_for(timeout=60000)
     page.wait_for_timeout(3000)
     open_optimise_tab(page)
-    longer = weeks_added(whole_plan(page), keep)
+    full = whole_plan(page)
+    # Solio deletes only the start of a branch and hangs its gameweeks on the plan, so those must be known before the first one is deleted.
+    # A new branch is put in the middle of the plan, so the user's own gameweeks (and branches made there) can come after ours: stop at those.
+    made = _below(full, made - keep, keep)
+    _remember(list(made))
+    longer = weeks_added(full, keep)
     if longer:  # a deadline has passed since
         set_horizon(page, int(re.search(r"\d+", page.get_by_role("button", name=re.compile(r"^\d+ GWs?$")).first.inner_text()).group()) - longer)
         page.wait_for_timeout(1500)
@@ -818,11 +837,10 @@ def clean_up(page: Page) -> None:
     set_horizon(page, FULL - longer)
     page.wait_for_timeout(2500)
     left = shape(read_tree(page))
-    own = _below(left, {i for i in left["nodes"] if i not in keep})
-    if {"nodes": [i for i in left["nodes"] if i not in own], "edges": [e for e in left["edges"] if e[1] not in own]} != old:
+    if _without_others(left, keep) != old:
         raise WhatIfError("the plan in Solio is not the same as before")
     STATE_FILE.unlink()
-    print("The branches are removed and your plan in Solio is as it was." + (" Something you added there yourself is still there." if own else ""))
+    print("The branches are removed and your plan in Solio is as it was." + (" Something you added there yourself is still there." if set(left["nodes"]) - keep else ""))
 
 
 # ---------------------------------------------------------------- solving

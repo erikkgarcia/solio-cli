@@ -20,9 +20,11 @@ def plan():
     return {"nodes": nodes, "edges": edges}
 
 
-def add(tree, after, name):
-    """A branch with one gameweek in it."""
+def add(tree, after, name, middle=False):
+    """A branch with one gameweek in it. middle: like Solio's first branch, which goes between `after` and the rest of the plan."""
     tree["nodes"] |= {name: {"kind": "infoNode", "lines": [name]}, name + "gw": {"kind": "planNode", "lines": ["GW22"]}}
+    if middle:
+        tree["edges"] = [[name, b] if a == after else [a, b] for a, b in tree["edges"]]
     tree["edges"] += [[after, name], [name, name + "gw"]]
 
 
@@ -36,9 +38,10 @@ class CleanUp(unittest.TestCase):
 
         def delete(**_):
             self.deleted.append(self.chosen)
-            gone = whatif._below(self.tree, {self.chosen})
-            self.tree["nodes"] = {i: n for i, n in self.tree["nodes"].items() if i not in gone}
-            self.tree["edges"] = [e for e in self.tree["edges"] if not gone & set(e)]
+            before = next(a for a, b in self.tree["edges"] if b == self.chosen)  # like Solio: what comes after it stays, one place up
+            after = whatif._children(self.tree, self.chosen)
+            del self.tree["nodes"][self.chosen]
+            self.tree["edges"] = [e for e in self.tree["edges"] if self.chosen not in e] + [[before, i] for i in after]
         button = mock.MagicMock()
         button.first.click.side_effect = delete
         button.or_.return_value.count.return_value = 0
@@ -65,9 +68,19 @@ class CleanUp(unittest.TestCase):
         whatif._remember(["inside"])
         add(self.tree, "g21", "yours")
         self.clean()
-        self.assertEqual(self.deleted, ["ours"])
+        self.assertEqual(sorted(self.deleted), ["inside", "insidegw", "ours", "oursgw"])
+        self.assertEqual(self.deleted[0], "ours")
         self.assertIn("yoursgw", self.tree["nodes"])
         self.assertFalse(self.file.exists())
+
+    def test_your_branch_further_on_than_ours(self):
+        whatif.save_state(self.page)
+        add(self.tree, "g20", "ours", middle=True)
+        whatif._remember(["ours"])
+        add(self.tree, "g24", "yours", middle=True)
+        self.clean()
+        self.assertEqual(sorted(self.deleted), ["ours", "oursgw"])
+        self.assertTrue({"yours", "yoursgw", "g25", "g37"} <= set(self.tree["nodes"]))
 
     def test_nothing_made(self):
         whatif.save_state(self.page)
