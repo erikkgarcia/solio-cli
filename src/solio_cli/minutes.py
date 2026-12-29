@@ -2,6 +2,8 @@
 
   solio-minutes "Haaland out"                 # 0 minutes
   solio-minutes "Haaland 30" "Saka 60 min"    # expected minutes; "Haaland from the bench" = 30
+  solio-minutes "Haaland 80% out"             # 80% chance that he doesn't play, else as Solio has it; also "80% from the bench"
+  solio-minutes "Haaland 50/50/35"            # Solio's three sliders: % that he plays, is on after about 60 minutes, and plays the full 90
   solio-minutes --show "..."                  # only show how it is understood
 
 Solves the plan twice, as Solio has it and with these minutes, and saves both. Only the coming gameweek changes. (`solio-whatif` is for later
@@ -11,7 +13,7 @@ The minutes are changed in the Solio account while this runs and reset afterward
 the next run of any command resets them after an interruption. If you changed projections in Solio yourself, nothing is done, because
 Solio can only reset all of them together.
 
-Result: output/minutes_<time>.json = {"created", "gameweek", "last", "players": [{"name", "club", "minutes", "usual"}],
+Result: output/minutes_<time>.json = {"created", "gameweek", "last", "players": [{"name", "club", "text", "minutes", "usual"}],
 "normal"/"changed": {"now": [[out, in]], "points", "moves": [[gameweek, out, in]], "projected": {FPL id: points in the coming gameweek}}}
 """
 
@@ -45,15 +47,29 @@ BENCH = "from the bench|off the bench|on the bench|benched|bench|sub"
 # ---------------------------------------------------------------- text -> minutes (no browser)
 
 def parse(text: str, players: list[tuple[str, str]] | None = None) -> dict[str, Any]:
-    """{"name", "club", "minutes", "gw": gameweek if one was written}."""
+    """{"name", "club", "minutes", "gw": gameweek if one was written, "part": % chance of it, "chances": the three sliders in % or None}."""
     s = " ".join(text.split())
     how = f"write it like \"Haaland out\" or \"Haaland 30\", not \"{text}\""
-    if "%" in s:
-        raise WhatIfError(f"use minutes instead of a percentage for the coming gameweek: {how}")
     gws = re.findall(r"\bGW\s*(\d{1,2})\b", s, re.I)
     if len(gws) > 1 or re.search(r"GW\s*\d+\s*(?:-|–|to)\s*(?:GW\s*)?\d", s, re.I):
         raise WhatIfError(f"this is for one gameweek only: {how}")
     s = " ".join(re.sub(r"\b(?:in\s+|for\s+)?GW\s*\d{1,2}\b\s*:?", " ", s, flags=re.I).split()).rstrip(" :")
+    part, chances = 100, None
+    if three := re.fullmatch(r"(.+?)\s*[:=]?\s+(\d{1,3})\s*%?\s*/\s*(\d{1,3})\s*%?\s*/\s*(\d{1,3})\s*%?", s):
+        chances = [int(x) for x in three.groups()[1:]]
+        if not 100 >= chances[0] >= chances[1] >= chances[2]:
+            raise WhatIfError(f"the three chances (plays, on after about 60 minutes, full 90) can't go up, like \"Haaland 80/70/50\", not \"{text}\"")
+        s = f"{three[1]} 0"
+    elif "%" in s:
+        state = f"{OUT}|{BENCH}"
+        some = re.fullmatch(rf"(.+?)\s*[:=]?\s+(?:is\s+)?(\d{{1,3}})\s*%\s+(?:chance\s+)?(?:(?:of|to be)\s+)?(?:being\s+)?({state})", s, re.I)
+        last = re.fullmatch(rf"(.+?)\s+(?:is\s+)?({state})\s*[:,]?\s*(\d{{1,3}})\s*%(?:\s+chance)?", s, re.I)
+        if not some and not last:
+            raise WhatIfError(f"write what the percentage is for, like \"Haaland 80% out\" or \"Haaland 80% from the bench\", not \"{text}\"")
+        name, part, state = (some[1], int(some[2]), some[3]) if some else (last[1], int(last[3]), last[2])
+        if not 1 <= part <= 100:
+            raise WhatIfError(f"use 1% to 100% in \"{text}\"")
+        s = f"{name} {state}"
     m = re.fullmatch(rf"(.+?)\s*[:=]?\s+(?:(?:is|gets?|plays?|comes? on)\s+)?(?:({OUT})|({BENCH})|(\d{{1,3}})\s*(?:min(?:ute)?s?\.?|')?(?:\s+(?:{BENCH}))?)", s, re.I)
     if not m:
         raise WhatIfError(f"not understood: {how}")
@@ -62,7 +78,8 @@ def parse(text: str, players: list[tuple[str, str]] | None = None) -> dict[str, 
         raise WhatIfError(f"use 0 to 90 minutes in \"{text}\"")
     who = find_player(m[1], players)
     club = re.fullmatch(r"(.+?)\s*\(([^)]+)\)", who)
-    return {"name": club[1] if club else who, "club": club[2] if club else None, "minutes": minutes, "gw": int(gws[0]) if gws else None}
+    return {"name": club[1] if club else who, "club": club[2] if club else None, "minutes": minutes,
+            "gw": int(gws[0]) if gws else None, "part": part, "chances": chances}
 
 
 def parse_all(texts: list[str], players: list[tuple[str, str]] | None = None) -> list[dict[str, Any]]:
@@ -74,8 +91,14 @@ def parse_all(texts: list[str], players: list[tuple[str, str]] | None = None) ->
     return out
 
 
-def describe(p: dict[str, Any]) -> str:
-    return f"{p['name']} " + (f"{p['minutes']} min" if p["minutes"] else "out")
+def describe(p: dict[str, Any], club: bool = False) -> str:
+    """In a way that parse() understands. club: also say the club, when that was needed."""
+    who = p["name"] + (f" ({p['club']})" if club and p["club"] else "")
+    if p["chances"]:
+        return f"{who} {'/'.join(map(str, p['chances']))}"
+    if p["part"] < 100:
+        return f"{who} {p['part']}% " + ("from the bench" if p["minutes"] else "out")
+    return f"{who} " + (f"{p['minutes']} min" if p["minutes"] else "out")
 
 
 def shares(minutes: float, turn: int) -> list[float]:
@@ -87,6 +110,19 @@ def shares(minutes: float, turn: int) -> list[float]:
     if minutes <= first + both:
         return [1.0, (minutes - first) / both, 0.0]
     return [1.0, 1.0, min(1.0, (minutes - first - both) / ((90 - turn) / 2))]
+
+
+def area(sliders: list[float], turn: int) -> float:
+    """The expected minutes of three sliders."""
+    return turn / 2 * (sliders[0] + sliders[1]) + (90 - turn) / 2 * (sliders[1] + sliders[2])
+
+
+def wanted(p: dict[str, Any], usual: list[float], turn: int) -> list[float]:
+    """The sliders for what was asked. `usual`: how Solio has them, for the rest of a chance like 80% out."""
+    if p["chances"]:
+        return [x / 100 for x in p["chances"]]
+    part = p["part"] / 100
+    return [part * a + (1 - part) * b for a, b in zip(shares(p["minutes"], turn), usual)]
 
 
 # ---------------------------------------------------------------- the page
@@ -132,20 +168,27 @@ def _row(rows: list[dict[str, str]], p: dict[str, Any]) -> dict[str, str]:
     return found[0]
 
 
-def set_minutes(page: Page, p: dict[str, Any], gw: int) -> None:
+def set_minutes(page: Page, p: dict[str, Any], gw: int) -> float:
+    """Returns the expected minutes that Solio should have now."""
     open_player(page, p["name"], p["club"])
-    _minutes(page, gw)  # choose the gameweek
+    usual = _minutes(page, gw)
     middle = page.get_by_label(MINUTES[1], exact=True).first
     label = middle.get_attribute("aria-label") or middle.evaluate("e => e.labels[0].innerText")
     sliders = [page.get_by_label(x, exact=True).first for x in MINUTES]
     for slider in reversed(sliders):  # they are linked, so start from zero
         _set_slider(page, slider, 0)
-    for slider, share in zip(sliders, shares(p["minutes"], int(re.search(r"\d+", label).group()))):
+    turn = int(re.search(r"\d+", label).group())
+    goal = wanted(p, usual, turn)
+    for slider, share in zip(sliders, goal):
         if share:
             _set_slider(page, slider, round(share, 2))
     page.wait_for_timeout(500)
+    got = _minutes(page, gw)
+    if any(abs(a - b) > 0.011 for a, b in zip(got, goal)):
+        raise WhatIfError(f"could not change the minutes of {p['name']}")
     page.get_by_role("button", name="Close player details").first.click()
     page.wait_for_timeout(300)
+    return area(goal, turn)
 
 
 @live.no_stop()
@@ -211,12 +254,12 @@ def run(page: Page, players: list[dict[str, Any]], settings: dict[str, Any]) -> 
         STATE_FILE.write_text(json.dumps([describe(p) for p in players]), encoding="utf-8")
         for p in players:
             _open_projections(page, base)
-            set_minutes(page, p, gw)
+            p["expected"] = set_minutes(page, p, gw)
         rows = _table(page, base)
         for p in players:  # never solve with other minutes than asked for
             got = float(_row(rows, p)[f"{gw}_xMins"])
-            if abs(got - p["minutes"]) > 1.5:
-                raise WhatIfError(f"Solio has {got:.0f} minutes for {p['name']} instead of {p['minutes']}")
+            if abs(got - p["expected"]) > 1.5:
+                raise WhatIfError(f"Solio has {got:.0f} minutes for {p['name']} instead of {p['expected']:.0f}")
         live.step("Solving with your minutes")
         changed = _solved(page, first, settings, rows, gw)
     except Exception:
@@ -226,7 +269,7 @@ def run(page: Page, players: list[dict[str, Any]], settings: dict[str, Any]) -> 
         live.finish("Putting the minutes back")
         reset_minutes(page)
     return {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": last,
-            "players": [{k: p[k] for k in ("name", "club", "minutes", "usual")} for p in players], "normal": normal, "changed": changed}
+            "players": [{"name": p["name"], "club": p["club"], "text": describe(p), "minutes": round(p["expected"]), "usual": p["usual"]} for p in players], "normal": normal, "changed": changed}
 
 
 def main() -> int:
@@ -248,7 +291,7 @@ def main() -> int:
         print(f"ERROR: {e}")
         return 2
     if args.show:
-        print("\n".join(f"Minutes: {describe(p)}" for p in players))
+        print("\n".join(f"Minutes: {describe(p, club=True)}" for p in players))
         return 0
     playwright, context = create_browser_context(headless=True, sharp=args.live)
     page = context.pages[0] if context.pages else context.new_page()
@@ -276,7 +319,7 @@ def main() -> int:
         playwright.stop()
     file = OUTPUT_DIR / f"minutes_{datetime.now():%Y%m%d_%H%M%S}.json"
     file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    for key, name in (("normal", "Normal minutes"), ("changed", ", ".join(describe(p) for p in data["players"]))):
+    for key, name in (("normal", "Normal minutes"), ("changed", ", ".join(p["text"] for p in data["players"]))):
         print(f"\n{name}: GW{data['gameweek']} {move_text(data[key]['now'])}  ({data[key]['points']} pts)")
         for g, out, into in data[key]["moves"]:
             print(f"          GW{g} {out} → {into}")

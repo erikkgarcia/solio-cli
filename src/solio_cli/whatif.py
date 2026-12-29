@@ -337,7 +337,7 @@ def combine(uncertainties: list[dict[str, Any]], start: int, end: int) -> list[d
         for o in u["options"]:
             if o["kind"] == "out" and o["first"] <= o["last"] == start - 1:
                 raise WhatIfError(f"GW{start - 1} is the coming gameweek, and What if? is for later ones. Change the minutes instead: "
-                                  f"\"{o['player']} out\" or \"{o['player']} 30\" (solio-minutes)")
+                                  f"\"{o['player']} {o['chance']:.0%} out\" or \"{o['player']} 30\" (solio-minutes)")
             if o["kind"] not in ("none", "fixture") and not changes(o, start, end):
                 raise WhatIfError(f"\"{o['label']}\" changes nothing in GW{start}–{end}, the gameweeks after the coming one")
     leaves = []

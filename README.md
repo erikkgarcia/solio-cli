@@ -169,6 +169,8 @@ uv run solio-whatif --show "..."                    # only show the combinations
 ```bash
 uv run solio-minutes "Haaland out"               # 0 minutes
 uv run solio-minutes "Haaland 30" "Saka 60"      # expected minutes; "Haaland from the bench" = 30
+uv run solio-minutes "Haaland 80% out"           # 80% chance that he doesn't play, else as Solio has it; also "80% from the bench"
+uv run solio-minutes "Haaland 50/50/35"          # Solio's own three chances: plays / on after about 60 minutes / full 90
 ```
 
 No branches: the plan is solved twice (about a minute), with Solio's own minutes and with yours, so you see if your move changes. With few minutes a player
