@@ -12,12 +12,13 @@ import time
 from playwright.sync_api import Page
 
 from .browser import create_browser_context
-from .config import SOLIO_URL
+from .config import PROJECT_ROOT, SOLIO_URL
 
 LOGIN_HELP = (
-    "The Solio login has expired. Log in again with:\n"
-    "  /srv/workspaces/solio-cli/scripts/solio-login-remote.sh\n"
-    "(then open the printed address on a phone/laptop with Tailscale on, and click 'Continue with Google')."
+    f"Not logged in to Solio, or the login has expired. In {PROJECT_ROOT}, run:\n"
+    "  uv run solio-login --gui          on a computer with a screen\n"
+    "  scripts/solio-login-remote.sh     on a server: open the printed address on a phone/laptop with Tailscale on\n"
+    "Then click 'Continue with Google'."
 )
 
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Simple wrapper to run solio from anywhere
+# Simple wrapper to run solio from anywhere (readlink: also through a symlink)
 
-cd /srv/workspaces/solio-cli || exit 1
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." || exit 1
 exec "${UV:-$HOME/.local/bin/uv}" run solio "$@"

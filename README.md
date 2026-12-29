@@ -36,10 +36,22 @@ with another move this week.
 The solver's result is only a draft, and drafts disappear when the page reloads. Nothing is changed on
 your Solio account, unless you use the optional [team file](#your-current-fpl-team-optional) or [What if?](#what-if).
 
+## Which setup is for you?
+
+| | Your own computer | A server that is always on |
+|---|---|---|
+| Good for | Running it yourself when you want a plan | A plan on your phone every day, without doing anything |
+| Log in to Solio | `uv run solio-login --gui` (opens a window) | `scripts/solio-login-remote.sh` (you log in from a laptop, over Tailscale) |
+| Run it | `uv run solio` | The same, or automatically with `scripts/setup_scheduled.sh` |
+| What if? and chip plans | From the terminal | From the terminal |
+
+Both start with [Installation](#installation) and [Logging in](#logging-in-to-solio). A server also needs [Scheduled runs](#scheduled-runs).
+Once it works, try [What if?](#what-if) for uncertain players and matches, and `solio-chips` for your chips.
+
 ## Requirements
 
-- Linux (tested on Debian 13), Python 3.12+, [uv](https://docs.astral.sh/uv/)
-- Chromium (`apt install chromium`); the script uses the system browser if it finds one
+- Linux (tested on Debian 13), Python 3.12+, [uv](https://docs.astral.sh/uv/). It does not run on Windows itself; WSL and macOS may work but are not tested
+- Chromium (`apt install chromium`). Without a system Chromium, run `uv run playwright install chromium` after the installation
 - A Solio account (Google sign-in)
 - The ntfy app on your phone
 
@@ -95,7 +107,7 @@ uv run solio-whatif "Haaland out GW18-22: 15%"   # best move now when the future
 uv run solio-market              # save expected goals and clean sheet odds per match (read-only)
 ```
 
-`scripts/solio-run` is a small wrapper so `solio` can be run from any folder (symlink it into
+`scripts/solio-run` is a small wrapper so `solio` can be run from any folder (make a link to it in
 `~/.local/bin`).
 
 ## Solver settings

@@ -7,6 +7,7 @@ import sys
 from dotenv import load_dotenv
 
 from .base_team import BaseTeamError, load_team
+from .config import DEBUG_DIR
 from .browser import create_browser_context
 from .notify import send_ntfy, send_results_ntfy
 from .login import NotLoggedIn, open_solio
@@ -76,7 +77,7 @@ def main() -> int:
         except Exception as e:
             print(f"\nERROR: {type(e).__name__}: {e}")
             _alert("run failed", f"The Solio run failed:\n{type(e).__name__}: {e}\n\n"
-                   "The site may have changed. Screenshot in /srv/workspaces/solio-cli/debug/.", notify)
+                   f"The site may have changed. Screenshot in {DEBUG_DIR}.", notify)
             return 1
         finally:
             context.close()
