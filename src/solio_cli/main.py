@@ -10,7 +10,7 @@ from .base_team import BaseTeamError, load_team
 from .config import DEBUG_DIR
 from .browser import ProfileBusy, create_browser_context
 from .notify import NOT_SET_UP, configured, send_ntfy, send_results_ntfy
-from .login import NotLoggedIn, open_solio
+from .login import NoTeam, NotLoggedIn, open_solio
 from .parser import format_results_text, latest_results_file, parse_results_file
 from .settings import SettingsError, load_solver_settings
 from .solve import run_solve_on_page
@@ -84,6 +84,10 @@ def main() -> int:
             print(f"\nERROR: {e}")
             _alert("login expired", str(e), notify)
             return 2
+        except NoTeam as e:
+            print(f"\nERROR: {e}")
+            _alert("choose your team in Solio", f"{e}.\n\nNo plan this time.", notify)
+            return 1
         except BaseTeamError as e:
             print(f"\nERROR: {e}")
             _alert("your FPL team was not entered", f"{e}.\n\nNo plan this time, because it would be for the wrong "

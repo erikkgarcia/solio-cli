@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from solio_cli import browser, main, minutes, settings, solve, whatif
+from solio_cli import browser, login, main, minutes, settings, solve, whatif
 
 
 def plan():
@@ -106,6 +106,20 @@ class Checks(unittest.TestCase):
         self.assertEqual(len(list(folder.glob("*.json"))), 5)
 
 
+class Team(unittest.TestCase):
+    def page(self, window, shown):
+        page = mock.MagicMock()
+        page.get_by_role.return_value.filter.return_value.count.return_value = window
+        page.evaluate.return_value = shown
+        return page
+
+    def test_window(self):
+        with self.assertRaises(login.NoTeam):
+            login.check_team(self.page(1, False))
+        login.check_team(self.page(0, True))
+        login.check_team(self.page(0, False), timeout_s=0)  # unsure: go on as before
+
+
 class Settings(unittest.TestCase):
     def load(self, text):
         folder = Path(tempfile.mkdtemp())
@@ -136,6 +150,8 @@ class Alerts(unittest.TestCase):
         self.assertEqual(self.alert(browser=mock.Mock(side_effect=browser.ProfileBusy("busy"))), "run skipped")
         self.assertEqual(self.alert(browser=mock.Mock(side_effect=RuntimeError("no chromium"))), "run failed")
         self.assertEqual(self.alert(settings=mock.Mock(side_effect=settings.SettingsError("typo"))), "settings not understood")
+        with mock.patch.object(main, "open_solio", side_effect=login.NoTeam("which team")):
+            self.assertEqual(self.alert(browser=mock.Mock(return_value=(mock.MagicMock(), mock.MagicMock()))), "choose your team in Solio")
 
 
 if __name__ == "__main__":

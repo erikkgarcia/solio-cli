@@ -111,7 +111,7 @@ def main() -> int:
         return 75  # try again later
     try:
         page = context.pages[0] if context.pages else context.new_page()
-        open_solio(page)
+        open_solio(page, team=False)
         data = read_market(page)
     except Exception as e:
         print(f"ERROR: {type(e).__name__}: {e}")

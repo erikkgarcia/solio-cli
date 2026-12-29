@@ -7,6 +7,7 @@ machine with a screen.
 """
 
 import argparse
+import re
 import time
 
 from playwright.sync_api import Page
@@ -24,6 +25,27 @@ LOGIN_HELP = (
 
 class NotLoggedIn(Exception):
     """The saved Solio login is missing or expired."""
+
+
+class NoTeam(Exception):
+    """Solio is open, but asks which FPL team is yours (seen after a deadline)."""
+
+
+TEAM_SHOWN_JS = r"""() => [...document.querySelectorAll('.react-flow__node-planNode')]
+  .some(n => { const m = n.innerText.match(/(\d+(?:\.\d+)?)\s*pts/); return m && parseFloat(m[1]) > 0; })"""
+
+
+def check_team(page: Page, timeout_s: float = 15) -> None:
+    """Raises NoTeam when the "Find your team" window is open. Never chooses a team: that is up to the user."""
+    window = page.get_by_role("dialog").filter(has_text=re.compile("find your team", re.I))
+    end = time.time() + timeout_s
+    while time.time() < end:
+        if window.count() and window.first.is_visible():
+            raise NoTeam("Solio asks which FPL team is yours, so there is no plan to work with. "
+                         "Open Solio, choose your team in the window \"Find your team\", and try again")
+        if page.evaluate(TEAM_SHOWN_JS):
+            return
+        page.wait_for_timeout(500)
 
 
 def login_state(page: Page, timeout_s: float = 45) -> str:
@@ -44,13 +66,15 @@ def login_state(page: Page, timeout_s: float = 45) -> str:
     raise TimeoutError("Solio page did not finish loading (no app and no sign-in box)")
 
 
-def open_solio(page: Page) -> None:
-    """Open Solio and make sure we're logged in; raises NotLoggedIn otherwise."""
+def open_solio(page: Page, team: bool = True) -> None:
+    """Open Solio and make sure we're logged in; raises NotLoggedIn otherwise. team: your plan is needed too (else NoTeam)."""
     print(f"Navigating to {SOLIO_URL}...")
     page.goto(SOLIO_URL, wait_until="domcontentloaded", timeout=60000)
     if login_state(page) == "out":
         raise NotLoggedIn(LOGIN_HELP)
     print("Logged in (saved session).")
+    if team:
+        check_team(page)
 
 
 def main() -> int:
