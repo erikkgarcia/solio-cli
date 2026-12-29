@@ -30,6 +30,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -47,7 +48,7 @@ from .config import OUTPUT_DIR
 from .fixtures import BoardError, misplaced, open_board, place, saved_chances
 from . import live
 from .login import open_solio
-from .settings import load_solver_settings
+from .settings import SettingsError, load_solver_settings
 from .solve import SolveError, _screenshot, _set_slider, apply_settings, click_optimise, open_optimise_tab, set_horizon, wait_for_completion
 
 STATE_FILE = OUTPUT_DIR / "whatif_state.json"
@@ -124,7 +125,7 @@ def tidy_fixture(s: str, chances: dict[str, Any]) -> str:
     if tail:
         parts = []
         for piece in tail.split(","):
-            p = re.fullmatch(rf"\s*(\S+)\s+(GW.+)", piece, re.I)
+            p = re.fullmatch(r"\s*(\S+)\s+(GW.+)", piece, re.I)
             if not p or _match(p[1]) not in names:
                 raise WhatIfError(f"write the match for every percentage, like \"{names[0]} GW25 60%\"")
             parts += [(_match(p[1]), *w) for w in _weeks(p[2], s)]
@@ -496,6 +497,7 @@ def add_branches(page: Page, node: str, count: int) -> list[str]:
             tree = read_tree(page)
             new = [i for i in _children(tree, node) if tree["nodes"][i]["kind"] == "infoNode" and i not in before]
             if len(new) > n:
+                _remember(new)
                 break
             page.wait_for_timeout(500)
         else:
@@ -688,9 +690,11 @@ def wrong_minutes(rows: list[dict[str, str]], what: dict[tuple, Any]) -> list[st
     wrong = []
     for (gw, kind, name, club), value in what.items():
         if kind == "player":
-            minutes = [float(r[f"{gw}_xMins"]) for r in rows if r["Name"].casefold() == name.casefold() and r.get(f"{gw}_xMins")
-                       and (not club or club.casefold() in r["Team"].casefold())]
-            if minutes and not any(m < 1 if value == "out" else m > 30 for m in minutes):
+            found = [r for r in rows if r["Name"].casefold() == name.casefold() and (not club or club.casefold() in r["Team"].casefold())]
+            minutes = [float(r[f"{gw}_xMins"]) for r in found if r.get(f"{gw}_xMins")]  # empty: no match that week
+            if not found:
+                wrong.append(f"{name} is not in Solio's file")
+            elif minutes and not any(m < 1 if value == "out" else m > 30 for m in minutes):
                 wrong.append(f"{name} GW{gw}")
     return wrong
 
@@ -735,7 +739,32 @@ def save_state(page: Page) -> None:
     """Remember the whole plan for clean_up(). Raises WhatIfError if it already has branches."""
     tree = whole_plan(page)
     first_plan_node(tree)
-    STATE_FILE.write_text(json.dumps(shape(tree)), encoding="utf-8")
+    _write_state(shape(tree) | {"made": []})
+
+
+def _write_state(state: dict[str, Any]) -> None:
+    temp = STATE_FILE.with_suffix(".tmp")  # never a half-written file: clean_up() needs it
+    temp.write_text(json.dumps(state), encoding="utf-8")
+    os.replace(temp, STATE_FILE)
+
+
+def _remember(branches: list[str]) -> None:
+    """Write down which branches this run made, so that clean_up() never removes one that the user made."""
+    if STATE_FILE.exists():
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        state["made"] = sorted({*state["made"], *branches})
+        _write_state(state)
+
+
+def _below(tree: dict[str, Any], tops: set[str]) -> set[str]:
+    """These nodes and everything after them."""
+    found, todo = set(), list(tops)
+    while todo:
+        node = todo.pop()
+        if node not in found:
+            found.add(node)
+            todo += _children(tree, node)
+    return found
 
 
 def weeks_added(tree: dict[str, Any], keep: set[str]) -> int:
@@ -746,12 +775,13 @@ def weeks_added(tree: dict[str, Any], keep: set[str]) -> int:
 
 @live.no_stop()
 def clean_up(page: Page) -> None:
-    """Remove every branch that was not there before, and check that the plan is the same. Never removes anything from the old plan."""
+    """Remove the branches that a run made, and check that the plan is the same. Never removes the old plan or a branch that the user made since."""
     from .minutes import reset_minutes  # here, because minutes uses this module
     reset_minutes(page)
     if not STATE_FILE.exists():
         return
     old = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    made = set(old.pop("made", []))
     keep = set(old["nodes"])
     page.reload(wait_until="domcontentloaded")  # drafts disappear
     page.locator(".react-flow__node-planNode").first.wait_for(timeout=60000)
@@ -766,18 +796,19 @@ def clean_up(page: Page) -> None:
         now = shape(tree)
         if not keep <= set(now["nodes"]):
             raise WhatIfError("PART OF YOUR OWN PLAN IS MISSING in Solio after removing the branches; use Undo there or tell me to look")
-        extra = [i for i in now["nodes"] if i not in keep]
-        if not extra:
+        ours = [i for i in now["nodes"] if i in made and i not in keep]
+        if not ours:
             break
-        top = [i for i in extra if any(b == i and a in keep for a, b in tree["edges"])]
-        _click(page, (top or extra)[0])
+        inside = _below(tree, {b for i in ours for b in _children(tree, i)})
+        top = next((i for i in ours if i not in inside), ours[0])  # the branches inside it go with it
+        _click(page, top)
         page.get_by_role("button", name=re.compile("^delete$", re.I)).first.click()
         page.wait_for_timeout(900)
         window = page.get_by_role("alertdialog").or_(page.get_by_role("dialog"))
         if window.count() and window.last.get_by_role("button", name=re.compile("delete|confirm", re.I)).count():
             window.last.get_by_role("button", name=re.compile("delete|confirm", re.I)).last.click()
             page.wait_for_timeout(900)
-        if (top or extra)[0] in read_tree(page)["nodes"]:
+        if top in read_tree(page)["nodes"]:
             raise WhatIfError("Solio did not remove a branch")
     page.wait_for_timeout(1500)  # let Solio save
     page.reload(wait_until="domcontentloaded")
@@ -786,10 +817,12 @@ def clean_up(page: Page) -> None:
     open_optimise_tab(page)
     set_horizon(page, FULL - longer)
     page.wait_for_timeout(2500)
-    if shape(read_tree(page)) != old:
+    left = shape(read_tree(page))
+    own = _below(left, {i for i in left["nodes"] if i not in keep})
+    if {"nodes": [i for i in left["nodes"] if i not in own], "edges": [e for e in left["edges"] if e[1] not in own]} != old:
         raise WhatIfError("the plan in Solio is not the same as before")
     STATE_FILE.unlink()
-    print("The branches are removed and your plan in Solio is as it was.")
+    print("The branches are removed and your plan in Solio is as it was." + (" Something you added there yourself is still there." if own else ""))
 
 
 # ---------------------------------------------------------------- solving
@@ -871,7 +904,6 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
     live.step("Checking your plan")
     clean_up(page)  # left over from an interrupted run
     open_optimise_tab(page)
-    save_state(page)
     set_horizon(page, int(settings.get("horizon_weeks") or 12))
     page.wait_for_timeout(1500)
     old = read_tree(page)
@@ -886,6 +918,10 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
     tree = make_tree(leaves, gw, end)
     base = minutes._coming_base(page)
     before = minutes.usual_minutes(page, base, players, gw) if players else []
+    save_state(page)  # from here on something can change in Solio
+    open_optimise_tab(page)
+    set_horizon(page, int(settings.get("horizon_weeks") or 12))
+    page.wait_for_timeout(1500)
 
     try:
         print("Making the branches...")
@@ -1023,7 +1059,7 @@ def main() -> int:
                 print(f"Minutes: {describe(p, club=True)} GW{coming}")
             if not uncertainties:
                 return 0
-            last = min(LAST_GW, args.gw + load_solver_settings(verbose=False)["horizon_weeks"] - 1) if args.gw else LAST_GW
+            last = min(LAST_GW, args.gw + int(load_solver_settings(verbose=False).get("horizon_weeks") or 12) - 1) if args.gw else LAST_GW
             uncertainties = [within(u, args.gw + 1, last) for u in uncertainties]
             leaves = combine(uncertainties, args.gw + 1, LAST_GW)
             if len(leaves) > args.max:
@@ -1032,7 +1068,7 @@ def main() -> int:
             return 0
         if players and not uncertainties:
             raise WhatIfError("nothing here is about a later gameweek, so branches are not needed: use solio-minutes")
-    except WhatIfError as e:
+    except (WhatIfError, SettingsError) as e:
         print(f"ERROR: {e}")
         return 2
 

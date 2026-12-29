@@ -1,0 +1,142 @@
+import contextlib
+import copy
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from solio_cli import browser, main, minutes, settings, solve, whatif
+
+
+def plan():
+    nodes = {"root": {"kind": "rootNode", "lines": []}, "base": {"kind": "infoNode", "lines": []}}
+    edges, before = [["root", "base"]], "base"
+    for gw in range(19, 38):
+        nodes[f"g{gw}"] = {"kind": "planNode", "lines": [f"GW{gw}"]}
+        edges.append([before, f"g{gw}"])
+        before = f"g{gw}"
+    return {"nodes": nodes, "edges": edges}
+
+
+def add(tree, after, name):
+    """A branch with one gameweek in it."""
+    tree["nodes"] |= {name: {"kind": "infoNode", "lines": [name]}, name + "gw": {"kind": "planNode", "lines": ["GW22"]}}
+    tree["edges"] += [[after, name], [name, name + "gw"]]
+
+
+class CleanUp(unittest.TestCase):
+    def setUp(self):
+        self.tree, self.deleted, self.chosen = plan(), [], None
+        self.file = Path(tempfile.mkdtemp()) / "state.json"
+
+        def click(_page, node, _inner=None):
+            self.chosen = node
+
+        def delete(**_):
+            self.deleted.append(self.chosen)
+            gone = whatif._below(self.tree, {self.chosen})
+            self.tree["nodes"] = {i: n for i, n in self.tree["nodes"].items() if i not in gone}
+            self.tree["edges"] = [e for e in self.tree["edges"] if not gone & set(e)]
+        button = mock.MagicMock()
+        button.first.click.side_effect = delete
+        button.or_.return_value.count.return_value = 0
+        self.page = mock.MagicMock()
+        self.page.get_by_role.return_value = button
+        for name, new in {"STATE_FILE": self.file, "read_tree": lambda _: copy.deepcopy(self.tree), "whole_plan": lambda _: copy.deepcopy(self.tree),
+                          "open_optimise_tab": mock.Mock(), "set_horizon": mock.Mock(), "_click": click}.items():
+            p = mock.patch.object(whatif, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(minutes, "reset_minutes")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def clean(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            whatif.clean_up(self.page)
+
+    def test_removes_its_own_branches_and_keeps_yours(self):
+        whatif.save_state(self.page)
+        add(self.tree, "g20", "ours")
+        whatif._remember(["ours"])
+        add(self.tree, "oursgw", "inside")
+        whatif._remember(["inside"])
+        add(self.tree, "g21", "yours")
+        self.clean()
+        self.assertEqual(self.deleted, ["ours"])
+        self.assertIn("yoursgw", self.tree["nodes"])
+        self.assertFalse(self.file.exists())
+
+    def test_nothing_made(self):
+        whatif.save_state(self.page)
+        add(self.tree, "g21", "yours")
+        self.clean()
+        self.assertEqual(self.deleted, [])
+
+    def test_a_missing_gameweek_is_noticed(self):
+        whatif.save_state(self.page)
+        del self.tree["nodes"]["g30"]
+        with self.assertRaises(whatif.WhatIfError):
+            self.clean()
+        self.assertTrue(self.file.exists())
+
+    def test_refused_run_leaves_nothing(self):
+        two = [whatif.parse("Haaland out GW20-23: 15%"), whatif.parse("Saka out GW21: 20%")]
+        with self.assertRaises(whatif.WhatIfError), contextlib.redirect_stdout(io.StringIO()):
+            whatif.run(self.page, two, {"horizon_weeks": 12}, False, 2)
+        self.assertFalse(self.file.exists())
+
+
+class Checks(unittest.TestCase):
+    def test_player_missing_from_the_file(self):
+        rows = [{"Name": "Saka", "Team": "Arsenal", "20_xMins": "0", "21_xMins": ""}]
+        self.assertEqual(len(whatif.wrong_minutes(rows, {(20, "player", "Haaland", None): "out"})), 1)
+        self.assertEqual(whatif.wrong_minutes(rows, {(g, "player", "Saka", None): "out" for g in (20, 21)}), [])
+
+    def test_old_pages(self):
+        folder = Path(tempfile.mkdtemp())
+        for n in range(5):
+            (folder / f"results_{n}.html").touch()
+            (folder / f"results_{n}.json").touch()
+        with mock.patch.object(solve, "OUTPUT_DIR", folder):
+            solve.remove_old_pages(2)
+        self.assertEqual(sorted(f.name for f in folder.glob("*.html")), ["results_3.html", "results_4.html"])
+        self.assertEqual(len(list(folder.glob("*.json"))), 5)
+
+
+class Settings(unittest.TestCase):
+    def load(self, text):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "solver_settings.yaml").write_text(text)
+        with mock.patch.object(settings, "PROJECT_ROOT", folder):
+            return settings.load_solver_settings(verbose=False)
+
+    def test_mistakes(self):
+        for text in ("horizon_weeks: 12\n  preset: [safe", "horizn_weeks: 12", "horizon_weeks: twelve", "risk_preference: 7", "just text", "preset: 3"):
+            with self.subTest(text), self.assertRaises(settings.SettingsError):
+                self.load(text)
+
+    def test_good(self):
+        self.assertEqual(self.load("horizon_weeks: 12\npreset:\n"), {"horizon_weeks": 12, "preset": None})
+        self.assertEqual(self.load("# nothing\n"), settings.get_default_settings())
+
+
+class Alerts(unittest.TestCase):
+    def alert(self, **patches):
+        with mock.patch.object(sys, "argv", ["solio"]), mock.patch.object(main, "_alert") as alert, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(main, "load_solver_settings", patches.get("settings", mock.Mock(return_value={}))), \
+                mock.patch.object(main, "create_browser_context", patches.get("browser")):
+            self.assertEqual(main.main(), 1)
+        alert.assert_called_once()
+        return alert.call_args.args[0]
+
+    def test_every_failure_is_told(self):
+        self.assertEqual(self.alert(browser=mock.Mock(side_effect=browser.ProfileBusy("busy"))), "run skipped")
+        self.assertEqual(self.alert(browser=mock.Mock(side_effect=RuntimeError("no chromium"))), "run failed")
+        self.assertEqual(self.alert(settings=mock.Mock(side_effect=settings.SettingsError("typo"))), "settings not understood")
+
+
+if __name__ == "__main__":
+    unittest.main()

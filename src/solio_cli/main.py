@@ -8,11 +8,11 @@ from dotenv import load_dotenv
 
 from .base_team import BaseTeamError, load_team
 from .config import DEBUG_DIR
-from .browser import create_browser_context
+from .browser import ProfileBusy, create_browser_context
 from .notify import NOT_SET_UP, configured, send_ntfy, send_results_ntfy
 from .login import NotLoggedIn, open_solio
 from .parser import format_results_text, latest_results_file, parse_results_file
-from .settings import load_solver_settings
+from .settings import SettingsError, load_solver_settings
 from .solve import run_solve_on_page
 
 load_dotenv()
@@ -58,7 +58,12 @@ def main() -> int:
             return 1
         print(f"Using most recent results: {results_file}")
     else:
-        settings = load_solver_settings()
+        try:
+            settings = load_solver_settings()
+        except SettingsError as e:
+            print(f"ERROR: {e}")
+            _alert("settings not understood", f"{e}\n\nNo plan this time, because it would be made with other settings than yours.", notify)
+            return 1
         overrides = {"horizon_weeks": args.horizon, "preset": args.preset,
                      "decision_disruption_probability": args.ddp, "risk_preference": args.risk}
         if args.preset and args.ddp is None:
@@ -69,8 +74,9 @@ def main() -> int:
 
         print("=" * 50 + "\nSOLIO FPL AUTOMATION\n" + "=" * 50 + "\n")
         print("Starting browser...")
-        playwright, context = create_browser_context(headless=not args.gui)
+        playwright = context = None
         try:
+            playwright, context = create_browser_context(headless=not args.gui)
             page = context.pages[0] if context.pages else context.new_page()
             open_solio(page)
             results_file = run_solve_on_page(page, settings, load_team())["output_file"]
@@ -83,15 +89,23 @@ def main() -> int:
             _alert("your FPL team was not entered", f"{e}.\n\nNo plan this time, because it would be for the wrong "
                    "team. Check the base team in Solio, or enter your transfers there by hand.", notify)
             return 1
+        except ProfileBusy as e:
+            print(f"\nERROR: {e}")
+            _alert("run skipped", "Another Solio run was still going after 25 minutes, so there is no new plan this time.", notify)
+            return 1
         except Exception as e:
             print(f"\nERROR: {type(e).__name__}: {e}")
+            if not context:
+                _alert("run failed", f"The browser could not start:\n{type(e).__name__}: {str(e)[:500]}", notify)
+                return 1
             _alert("run failed", f"The Solio run failed:\n{type(e).__name__}: {e}\n\n"
                    f"The site may have changed. Screenshot in {DEBUG_DIR}.", notify)
             return 1
         finally:
-            context.close()
-            playwright.stop()
-            print("Browser closed.")
+            if context:
+                context.close()
+                playwright.stop()
+                print("Browser closed.")
 
     results = parse_results_file(results_file)
     print()

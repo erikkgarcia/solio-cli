@@ -40,7 +40,7 @@ up. What to update:
 | `output/projections_<time>.csv` | Solio's expected minutes and points per player (only with `save_projections: true`) |
 | `output/fixtures.csv` | Expected goals and clean sheet chance per team and gameweek (only with `save_projections: true`) |
 | `output/set_pieces.json` | Share of corners and free kicks each player takes, at most once a day (same setting) |
-| `output/results_<time>.html` / `.png` | Snapshot of the Solio page after the solve |
+| `output/results_<time>.html` / `.png` | Snapshot of the Solio page after the solve (the web pages of the last 20 runs are kept) |
 | `output/fixture_chances.json` | Matches that may move, and how likely each gameweek is |
 | `output/whatif_<time>.json` | Best move now and the plan per branch |
 | `output/minutes_<time>.json` | The plan with normal and with changed minutes |

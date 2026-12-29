@@ -32,7 +32,7 @@ from .config import OUTPUT_DIR
 from . import live
 from .login import open_solio
 from .main import _alert
-from .settings import load_solver_settings
+from .settings import SettingsError, load_solver_settings
 from .fixtures import place
 from .whatif import (PLANS_JS, STOPPED, WhatIfError, _click, _gw, add_branches, clean_up, combine, first_plan_node, on_board, parse, read_tree, reduce,
                      save_state, tidy, within)
@@ -346,7 +346,11 @@ def main() -> int:
     if own and args.show:
         print("\n".join(f"Plan: {plan_text(p)}" for p in own))
         return 0
-    settings = load_solver_settings() | {"horizon_weeks": 19}
+    try:
+        settings = load_solver_settings() | {"horizon_weeks": 19}
+    except SettingsError as e:
+        print(f"ERROR: {e}")
+        return 2
     playwright, context = create_browser_context(headless=True, sharp=args.live)
     page = context.pages[0] if context.pages else context.new_page()
     try:

@@ -277,6 +277,12 @@ def save_projections(page: Page, stamp: str) -> None:
         print(f"(Projections not saved: {type(e).__name__})")
 
 
+def remove_old_pages(keep: int = 20) -> None:
+    """The saved web pages are large and only useful to find out why a recent run went wrong."""
+    for file in sorted(OUTPUT_DIR.glob("results_*.html"))[:-keep]:
+        file.unlink(missing_ok=True)
+
+
 def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any] | None = None) -> dict[str, Any]:
     """Apply settings, optimise, read the result and save it. Page must be open and logged in.
 
@@ -328,6 +334,7 @@ def run_solve_on_page(page: Page, settings: dict[str, Any], team: dict[str, Any]
     except Exception:
         pass
     print(f"Results saved: {json_file}")
+    remove_old_pages()
     if settings.get("save_projections"):
         save_projections(page, stamp)
     if not chip:  # last, so that a problem here can't touch the plan itself

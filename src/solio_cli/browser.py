@@ -65,17 +65,25 @@ def create_browser_context(headless: bool = True, wait_s: float = 1500, sharp: b
 def _launch(headless: bool, sharp: bool = False) -> tuple[Playwright, BrowserContext]:
     print(f"Using persistent Chrome profile at: {CHROME_PROFILE_DIR}")
     p = sync_playwright().start()
-    context = p.chromium.launch_persistent_context(
+    try:
+        context = _open(p, headless, sharp)
+    except BaseException:
+        p.stop()
+        raise
+    context.on("close", _unlock_profile)
+    return p, context
+
+
+def _open(p: Playwright, headless: bool, sharp: bool) -> BrowserContext:
+    return p.chromium.launch_persistent_context(
         user_data_dir=str(CHROME_PROFILE_DIR),
         executable_path=SYSTEM_CHROMIUM,
         headless=headless,
         viewport=VIEWPORT,
         device_scale_factor=2 if sharp else 1,
+        chromium_sandbox=True,  # Playwright turns it off by default; the page is on the internet
         args=[
             "--disable-blink-features=AutomationControlled",
-            "--no-sandbox",
             "--disable-dev-shm-usage",
         ],
     )
-    context.on("close", _unlock_profile)
-    return p, context
