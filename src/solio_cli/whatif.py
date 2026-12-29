@@ -335,6 +335,9 @@ def combine(uncertainties: list[dict[str, Any]], start: int, end: int) -> list[d
             raise WhatIfError(f"{', '.join(who & seen)}: use one line per player, team or match")
         seen |= who
         for o in u["options"]:
+            if o["kind"] == "out" and o["first"] <= o["last"] == start - 1:
+                raise WhatIfError(f"GW{start - 1} is the coming gameweek, and What if? is for later ones. Change the minutes instead: "
+                                  f"\"{o['player']} out\" or \"{o['player']} 30\" (solio-minutes)")
             if o["kind"] not in ("none", "fixture") and not changes(o, start, end):
                 raise WhatIfError(f"\"{o['label']}\" changes nothing in GW{start}–{end}, the gameweeks after the coming one")
     leaves = []
@@ -741,6 +744,8 @@ def weeks_added(tree: dict[str, Any], keep: set[str]) -> int:
 @live.no_stop()
 def clean_up(page: Page) -> None:
     """Remove every branch that was not there before, and check that the plan is the same. Never removes anything from the old plan."""
+    from .minutes import reset_minutes  # here, because minutes uses this module
+    reset_minutes(page)
     if not STATE_FILE.exists():
         return
     old = json.loads(STATE_FILE.read_text(encoding="utf-8"))

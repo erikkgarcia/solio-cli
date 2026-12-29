@@ -118,6 +118,7 @@ uv run solio-chips               # let Solio make and compare chip plans (a few 
 uv run solio-chips --fixtures "FUL-LIV or IPS-CRY moves from GW30"   # the same for each likely way matches can move, one at a time
 uv run solio-chips --compare "WC32 BB34 TC35 FH29" --compare "WC21 FH24 TC25 BB35" --match "FUL-LIV GW25"   # your own chip plans, with the transfers
 uv run solio-whatif "Haaland out GW18-22: 15%"   # best move now when the future is uncertain, see below
+uv run solio-minutes "Haaland out" "Saka 30"     # someone rested or on the bench in the coming gameweek: does the plan change?
 uv run solio-market              # save expected goals and clean sheet odds per match (read-only)
 ```
 
@@ -161,7 +162,18 @@ uv run solio-whatif --show "..."                    # only show the combinations
   Solio's own projections count such a match as certain in one gameweek. `"MCI-MUN moves"` uses the saved percentages, `"MCI-MUN: GW26 40%, GW30 60%"`
   your own. Matches are often linked: when a cup final clashes with a gameweek, each semi-final moves exactly one match. Write that as
   `"FUL-LIV or IPS-CRY moves from GW30"`. A club never gets two moved matches in one gameweek.
-- Something that happens in the coming gameweek itself can't be part of a branch.
+- Something that happens in the coming gameweek itself can't be part of a branch: use `solio-minutes`.
+
+### Someone may not play in the coming gameweek
+
+```bash
+uv run solio-minutes "Haaland out"               # 0 minutes
+uv run solio-minutes "Haaland 30" "Saka 60"      # expected minutes; "Haaland from the bench" = 30
+```
+
+No branches: the plan is solved twice (about a minute), with Solio's own minutes and with yours, so you see if your move changes. With few minutes a player
+comes on but doesn't reach 60 minutes. The minutes are changed in **your Solio account** while it runs and reset afterwards; if it is interrupted, the next
+run of any command resets them (or `--clean`). If you changed projections in Solio yourself, nothing is done.
 
 ## Your current FPL team (optional)
 
@@ -200,6 +212,7 @@ login, site changed) arrive as ntfy alerts, if you set that up.
 | `output/results_<time>.html` / `.png` | Snapshot of the Solio page after the solve |
 | `output/fixture_chances.json` | Matches that may move, and how likely each gameweek is |
 | `output/whatif_<time>.json` | Best move now and the plan per branch |
+| `output/minutes_<time>.json` | The plan with normal and with changed minutes |
 | `output/market.json` | Latest market data and its changes over 1 day and 8 hours |
 | `debug/solve_error_<time>.png` | Screenshot when a run fails |
 | `logs/` | Scheduled run logs |
@@ -231,6 +244,7 @@ src/solio_cli/
   live.py       # `--live` for solio-whatif/solio-chips: pictures of the browser in output/live.jpg while someone is watching, the step in output/live.txt, and stopping with output/live.stop
   market.py     # `solio-market`, reads the market data page
   fixtures.py   # the fixture board: matches that may move
+  minutes.py    # `solio-minutes`, other minutes in the coming gameweek
   whatif.py     # `solio-whatif`, branches for uncertain players and teams
   parser.py     # result data + text summary
   notify.py     # ntfy notification
