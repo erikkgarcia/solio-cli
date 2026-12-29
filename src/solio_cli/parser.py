@@ -44,13 +44,13 @@ class SolveResults:
 
     @property
     def next_best(self) -> str:
-        """The best plan with another move this week, and how far behind it is. Empty = not known."""
+        """The best plan with another move this week, and how many points it differs. Empty = not known."""
         if not self.alternatives:
             return ""
         points, moves = self.alternatives[0]
         gap = round(self.total_points - points, 1)
         move = ", ".join(f"{t.out_player} → {t.in_player}" for t in moves) or "Roll"
-        return f"{move} ({'equal' if gap <= 0 else f'{gap:.1f} pts behind'})"
+        return f"{move} ({'equal' if not gap else f'{abs(gap):.1f} pts ' + ('behind' if gap > 0 else 'ahead')})"
 
     @property
     def gain(self) -> float | None:

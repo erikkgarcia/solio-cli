@@ -63,6 +63,7 @@ class Insight(unittest.TestCase):
         self.assertEqual(r.next_best, "Tavernier → Szoboszlai (2.6 pts behind)")
         self.assertEqual(format_results_ntfy(r)[1].count("Next best"), 1)
         self.assertEqual(result(775.4, [{"points": 775.4, "transfers": move}]).next_best, "Tavernier → Szoboszlai (equal)")
+        self.assertEqual(result(775.0, [{"points": 775.4, "transfers": move}]).next_best, "Tavernier → Szoboszlai (0.4 pts ahead)")
         self.assertNotIn("Next best", format_results_ntfy(result(775.4, []))[1])
 
 
