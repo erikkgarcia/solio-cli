@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from .base_team import BaseTeamError, load_team
 from .config import DEBUG_DIR
 from .browser import create_browser_context
-from .notify import send_ntfy, send_results_ntfy
+from .notify import NOT_SET_UP, configured, send_ntfy, send_results_ntfy
 from .login import NotLoggedIn, open_solio
 from .parser import format_results_text, latest_results_file, parse_results_file
 from .settings import load_solver_settings
@@ -20,7 +20,7 @@ load_dotenv()
 
 def _alert(subject: str, text: str, enabled: bool) -> None:
     """Report a problem on ntfy, so scheduled runs don't fail silently."""
-    if not enabled:
+    if not enabled or not configured():
         return
     try:
         send_ntfy(f"Solio FPL: {subject}", text, priority="high", tags="warning")
@@ -31,6 +31,7 @@ def _alert(subject: str, text: str, enabled: bool) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Automate FPL optimisation using Solio Analytics")
     ap.add_argument("--no-notify", action="store_true", help="Don't send the ntfy notification")
+    ap.add_argument("--test-notify", action="store_true", help="Only send a test notification")
     ap.add_argument("--no-solve", action="store_true",
                     help="Skip the solve and use the most recent saved result")
     ap.add_argument("--gui", action="store_true", help="Show the browser window (needs a screen)")
@@ -41,6 +42,14 @@ def main() -> int:
     ap.add_argument("--risk", type=float, metavar="-1..1", help="Risk preference (-1 cautious .. 1 aggressive)")
     args = ap.parse_args()
     notify = not args.no_notify
+
+    if args.test_notify:
+        try:
+            send_ntfy("Solio FPL", "Test: notifications work.", tags="soccer")
+            return 0
+        except Exception as e:
+            print(f"ERROR: {e}")
+            return 1
 
     if args.no_solve:
         results_file = latest_results_file()
@@ -90,6 +99,8 @@ def main() -> int:
 
     if notify and not args.no_solve and os.environ.get("SOLIO_PLAN_MESSAGE", "").lower() == "off":
         print("\nNo plan message (SOLIO_PLAN_MESSAGE=off).")
+    elif notify and not configured():
+        print(f"\n{NOT_SET_UP}")
     elif notify:
         print("\nSending notification...")
         try:

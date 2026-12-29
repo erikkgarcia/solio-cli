@@ -1,11 +1,11 @@
 # Solio CLI
 
 Command-line tool that runs a Fantasy Premier League transfer optimisation on
-[Solio Analytics](https://fpl.solioanalytics.com/) and sends the plan to your phone with
-[ntfy](https://ntfy.sh).
+[Solio Analytics](https://fpl.solioanalytics.com/) and prints the plan. It can also send
+it to your phone with [ntfy](https://ntfy.sh).
 
 It opens Solio in a headless Chromium with your saved login, applies your solver settings, clicks
-**Optimise**, reads the plan, and sends a notification like this:
+**Optimise** and reads the plan. As a notification it looks like this:
 
 ```
 ⚽ FPL GW17–28: 8 transfers · 765 pts
@@ -53,7 +53,7 @@ Once it works, try [What if?](#what-if) for uncertain players and matches, and `
 - Linux (tested on Debian 13), Python 3.12+, [uv](https://docs.astral.sh/uv/). It does not run on Windows itself; WSL and macOS may work but are not tested
 - Chromium (`apt install chromium`). Without a system Chromium, run `uv run playwright install chromium` after the installation
 - A Solio account (Google sign-in)
-- The ntfy app on your phone
+- Optional: the ntfy app on your phone
 
 ## Installation
 
@@ -61,13 +61,24 @@ Once it works, try [What if?](#what-if) for uncertain players and matches, and `
 git clone https://github.com/erikkgarcia/solio-cli.git
 cd solio-cli
 uv sync
-cp .env.example .env && chmod 600 .env   # then set NTFY_TOPIC (see below)
+cp .env.example .env && chmod 600 .env   # works as it is; for phone notifications, see below
 ```
 
-**ntfy:** pick a long random topic name (it works like a password: anyone who knows it can read
+### Phone notifications (optional)
+
+Without this, `solio` prints the plan and saves it in `output/`. With scheduled runs it is recommended: otherwise you only see in the logs that
+the login has expired or a run failed.
+
+Pick a long random topic name (it works like a password: anyone who knows it can read
 and post), put it in `.env` as `NTFY_TOPIC=...`, and subscribe to the same topic in the ntfy app.
 Set `SOLIO_PLAN_MESSAGE=off` to get only the error messages, for example when another program reads `output/`.
-`NTFY_URL` defaults to `https://ntfy.sh`; set it if you run your own ntfy server.
+
+| Server | In `.env` |
+|---|---|
+| The public one, `ntfy.sh` (default, no account needed) | `NTFY_TOPIC` |
+| Your own | `NTFY_TOPIC`, `NTFY_URL=https://ntfy.example.com`, and `NTFY_TOKEN` if it requires a login. In the app, subscribe with "Use another server" |
+
+Check it with `uv run solio --test-notify`.
 
 ## Logging in to Solio
 
@@ -83,12 +94,12 @@ by hand once. The session is saved in `chrome_profile/` and reused by every run.
   use your password. The noVNC on-screen keyboard is unreliable in iPhone Safari; a laptop is easier.
 - **Check the login:** `uv run solio-login` (exit code 0 = logged in).
 
-When the login expires, `solio` stops with exit code 2 and sends a high-priority ntfy alert.
+When the login expires, `solio` stops with exit code 2 and sends a high-priority ntfy alert (if set up).
 
 ## Usage
 
 ```bash
-uv run solio                     # optimise with solver_settings.yaml and send the notification
+uv run solio                     # optimise with solver_settings.yaml, print the plan and send the notification (if set up)
 uv run solio --no-notify         # optimise and print the plan only
 uv run solio --no-solve          # send the most recent saved result again
 uv run solio --gui               # show the browser (needs a screen)
@@ -173,7 +184,7 @@ journalctl --user -u solio-cli                   # output of the runs
 ```
 
 Each run also writes `logs/scheduled_run_<time>.log` (the last 30 are kept). Problems (expired
-login, site changed) arrive as ntfy alerts.
+login, site changed) arrive as ntfy alerts, if you set that up.
 
 ## Output files
 
@@ -200,7 +211,7 @@ Site layout as of December 2026 (details in the docstring of `src/solio_cli/solv
 3. Click **Optimise**. The **Plans** tab shows the draft as *Running*, then *COMPLETE*.
 4. Read the draft's chain of gameweek boxes (React Flow nodes linked by edges) and the Plans table.
 
-If Solio changes its layout, the run fails with a screenshot in `debug/` and an ntfy alert; the
+If Solio changes its layout, the run fails with a screenshot in `debug/` (and an ntfy alert); the
 selectors to update are all in `solve.py` and `login.py`.
 
 ## Project layout

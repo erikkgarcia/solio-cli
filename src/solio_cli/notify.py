@@ -1,4 +1,4 @@
-"""Phone notifications via ntfy (https://ntfy.sh).
+"""Phone notifications via ntfy (https://ntfy.sh). Optional: without NTFY_TOPIC nothing is sent.
 
 Server and topic come from NTFY_URL / NTFY_TOPIC in .env. The topic acts as a password:
 anyone who knows it can read and post, so pick a long random one and never print it.
@@ -7,6 +7,7 @@ anyone who knows it can read and post, so pick a long random one and never print
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 
 from .parser import SolveResults, settings_line
@@ -15,12 +16,21 @@ MAX_BYTES = 4000  # ntfy turns longer messages into attachments
 PRIORITIES = {"min": 1, "low": 2, "default": 3, "high": 4, "max": 5, "urgent": 5}
 
 
+NOT_SET_UP = "Phone notifications are not set up (optional: NTFY_TOPIC in .env)."
+
+
+def _setting(name: str) -> str:
+    return (os.environ.get(name) or "").strip()
+
+
+def configured() -> bool:
+    return bool(_setting("NTFY_TOPIC"))
+
+
 def _ntfy_target() -> tuple[str, str, str | None]:
-    url = os.environ.get("NTFY_URL") or "https://ntfy.sh"
-    topic = os.environ.get("NTFY_TOPIC")
-    if not topic:
-        raise ValueError("ntfy not configured: set NTFY_TOPIC (and optionally NTFY_URL) in .env")
-    return url.rstrip("/"), topic, os.environ.get("NTFY_TOKEN") or None
+    if not configured():
+        raise ValueError(NOT_SET_UP)
+    return (_setting("NTFY_URL") or "https://ntfy.sh").rstrip("/"), _setting("NTFY_TOPIC"), _setting("NTFY_TOKEN") or None
 
 
 def send_ntfy(title: str, message: str, priority: str = "default", tags: str = "",
@@ -45,6 +55,10 @@ def send_ntfy(title: str, message: str, priority: str = "default", tags: str = "
                 if 200 <= r.status < 300:
                     print("Notification sent (ntfy).")
                     return
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):  # trying again doesn't help
+                raise RuntimeError(f"the ntfy server refused it ({e.code}): check NTFY_TOKEN, and that it may write to this topic") from None
+            last = f"error {e.code}"
         except Exception as e:  # network hiccup: retry (error text never contains the topic)
             last = type(e).__name__
         time.sleep(5 * (attempt + 1))
