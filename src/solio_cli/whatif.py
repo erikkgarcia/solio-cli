@@ -11,12 +11,15 @@ Give one or more uncertainties; all combinations become branches in Solio, solve
 A match that may move: "MCI-MUN moves" uses the percentages Solio shows, saved by the last `solio` run. Your own: "MCI-MUN: GW26 40%, GW30 60%",
 or for two matches "FUL-LIV or IPS-CRY moves from GW30: FUL-LIV GW25 60%, FUL-LIV GW32 20%, IPS-CRY GW35 20%".
 
+Someone may not play in the COMING gameweek: "Haaland 80% out GW18", "Haaland 30 GW18" (all forms of `solio-minutes`, with the gameweek). That changes the
+minutes in every branch, so it doesn't add combinations. The result has the best move with Solio's own minutes as well ("normal").
+
 A player's club can be added when a name is not unique: "Wilson (Fulham) out GW18-20: 25%".
 Other ways to write it work too, like "gross injured gw19 to 22 15%" or "Man United worse: 30%" (20% weaker unless you say how much).
 Names are checked against the player list saved by the last `solio` run.
 
 Branches split in the gameweek where you would find out. The first split is after the coming gameweek, so its transfers are the same in
-every branch: that is the decision to make now. Something that happens in the coming gameweek itself can't be part of a branch.
+every branch: that is the decision to make now. Something that happens in the coming gameweek itself can't be part of a branch; other minutes then can (see above).
 
 Branches are saved in the Solio account while this runs. They are removed afterwards and the plan is compared with how it was. The plan as it
 was is kept in output/whatif_state.json until that is done, so an interrupted run is cleaned up by the next one. If the plan already has
@@ -859,9 +862,12 @@ def set_weights(page: Page, tree: dict[str, Any], new: dict[str, Any]) -> None:
             set_weights(page, branch["next"], other["next"])
 
 
-def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any], checks: bool, limit: int) -> dict[str, Any]:
-    started = time.time()
-    live.begin(5 + checks)
+def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any], checks: bool, limit: int,
+        players: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """players: other minutes in the coming gameweek, for all branches."""
+    from . import minutes  # here, because minutes uses this module
+    started, players = time.time(), players or []
+    live.begin(5 + checks + (1 + checks if players else 0))
     live.step("Checking your plan")
     clean_up(page)  # left over from an interrupted run
     open_optimise_tab(page)
@@ -878,6 +884,8 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
     show(uncertainties, leaves)
     print(f"\nTransfers for GW{gw} are the same in every branch.")
     tree = make_tree(leaves, gw, end)
+    base = minutes._coming_base(page)
+    before = minutes.usual_minutes(page, base, players, gw) if players else []
 
     try:
         print("Making the branches...")
@@ -885,6 +893,16 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
         build(page, first, tree, end)
         live.step("Checking the branches")
         verify(page, tree, leaves, end)
+        extra_data = {}
+        if players:
+            if checks:  # the same branches with Solio's own minutes, to see what the other minutes change
+                live.step("Solving with the normal minutes")
+                solve(page, first, settings)
+                extra_data["normal"] = {"now": read_result(page, first, tree)[0], "projected": minutes.projected(before, gw)}
+                minutes._reload(page)  # without that draft
+            live.step("Changing the minutes")
+            rows = minutes.change_minutes(page, base, players, gw)
+            extra_data |= {"players": minutes.for_file(players), "projected": minutes.projected(rows, gw)}
         built = time.time() - started
         live.step("Solving: looking for the best plan")
         solve(page, first, settings)
@@ -894,8 +912,8 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
         live.look(page)
         for plan in plans:
             plan["chance"] = next(leaf["chance"] for leaf in leaves if leaf["labels"] == plan["labels"])
-        data = {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": end, "scenarios": [u["text"] for u in uncertainties],
-                "now": now, "branches": plans, "checks": [], "seconds": {"build": round(built), "solve": round(solved)}}
+        data = {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": end, "scenarios": [u["text"] for u in uncertainties] + [f"{minutes.describe(p)} GW{gw}" for p in players],
+                "now": now, "branches": plans, "checks": [], "seconds": {"build": round(built), "solve": round(solved)}} | extra_data
         extra = _checks(uncertainties) if checks else []
         for i, (n, option, chance) in enumerate(extra, 1):
             live.step(f"Would it change if this were certain? ({i} of {len(extra)}) {uncertainties[n]['options'][option]['label']}", new=i == 1)
@@ -945,6 +963,36 @@ def move_text(moves: list) -> str:
     return ", ".join(f"{o} → {i}" for o, i in moves) or "roll"
 
 
+def coming_gw() -> int:
+    """The coming gameweek in the newest saved projections; run() checks it. 0 = not known."""
+    file = max(OUTPUT_DIR.glob("projections_2*.csv"), default=None)
+    if not file:
+        return 0
+    with open(file, encoding="utf-8-sig", newline="") as f:
+        return min((int(k[:-4]) for k in next(csv.reader(f)) if re.fullmatch(r"\d+_Pts", k)), default=0)
+
+
+def split(texts: list[str], players: list[tuple[str, str]] | None, gw: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(uncertainties for branches, other minutes in the coming gameweek `gw`)."""
+    from . import minutes  # here, because minutes uses this module
+    later, now = [], []
+    for text in texts:
+        weeks = re.findall(WEEK, text, re.I)
+        other = re.search(rf"\b(?:moves?|{VERBS['back']}|{VERBS['weaker']}|{VERBS['stronger']})\b", text, re.I) or re.search(r"\d\s*(?:-|\u2013|to)\s*(?:GW\s*)?\d", text, re.I)
+        if gw and weeks == [str(gw)] and not other:
+            now.append(text)
+            continue
+        if not weeks and not other:
+            try:
+                p = minutes.parse(text)
+            except WhatIfError:
+                pass
+            else:
+                raise WhatIfError(f"add the gameweek, like \"{minutes.describe(p)} GW{gw or 18}\"")
+        later.append(parse(tidy(text, players)))
+    return later, minutes.parse_all(now, players)
+
+
 def show(uncertainties: list[dict[str, Any]], leaves: list[dict[str, Any]]) -> None:
     for u in uncertainties:
         print(f"Scenario: {u['text']}")
@@ -959,17 +1007,22 @@ def main() -> int:
     ap.add_argument("scenarios", nargs="*", help="uncertainties, see above")
     ap.add_argument("--live", action="store_true", help="save what the hidden browser shows in output/live.jpg while output/live.watch is being touched")
     ap.add_argument("--show", action="store_true", help="only show the branches, don't open Solio")
-    ap.add_argument("--from", type=int, default=0, dest="gw", metavar="gw", help="with --show: the coming gameweek")
+    ap.add_argument("--from", type=int, default=0, dest="gw", metavar="gw", help="the coming gameweek (default: from the last saved projections)")
     ap.add_argument("--no-checks", action="store_true", help="don't check whether other percentages change the move (faster)")
     ap.add_argument("--max", type=int, default=MAX_BRANCHES, help=f"maximum number of branches (default {MAX_BRANCHES})")
     ap.add_argument("--clean", action="store_true", help="only remove branches left by an interrupted run")
     args = ap.parse_args()
     try:
-        players = saved_players()
-        uncertainties = [parse(tidy(s, players)) for s in args.scenarios]
-        if not uncertainties and not args.clean:
+        coming = args.gw or coming_gw()
+        uncertainties, players = split(args.scenarios, saved_players(), coming)
+        if not uncertainties and not players and not args.clean:
             ap.error("give at least one uncertainty")
         if args.show:
+            from .minutes import describe  # here, because minutes uses this module
+            for p in players:
+                print(f"Minutes: {describe(p, club=True)} GW{coming}")
+            if not uncertainties:
+                return 0
             last = min(LAST_GW, args.gw + load_solver_settings(verbose=False)["horizon_weeks"] - 1) if args.gw else LAST_GW
             uncertainties = [within(u, args.gw + 1, last) for u in uncertainties]
             leaves = combine(uncertainties, args.gw + 1, LAST_GW)
@@ -977,6 +1030,8 @@ def main() -> int:
                 raise WhatIfError(f"{len(leaves)} branches is more than the maximum of {args.max}")
             show(uncertainties, leaves)
             return 0
+        if players and not uncertainties:
+            raise WhatIfError("nothing here is about a later gameweek, so branches are not needed: use solio-minutes")
     except WhatIfError as e:
         print(f"ERROR: {e}")
         return 2
@@ -990,7 +1045,7 @@ def main() -> int:
         if args.clean:
             clean_up(page)
             return 0
-        data = run(page, uncertainties, load_solver_settings(verbose=False), not args.no_checks, args.max)
+        data = run(page, uncertainties, load_solver_settings(verbose=False), not args.no_checks, args.max, players)
     except live.Stopped:
         clean_up(page)  # does nothing if that is already done
         print("\nStopped.")
@@ -1007,7 +1062,8 @@ def main() -> int:
         playwright.stop()
     file = OUTPUT_DIR / f"whatif_{datetime.now():%Y%m%d_%H%M%S}.json"
     file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\nGW{data['gameweek']} now: {move_text(data['now'])}\n")
+    print(f"\nGW{data['gameweek']} now: {move_text(data['now'])}" + (
+        f"  (with Solio's own minutes: {move_text(data['normal']['now'])})" if "normal" in data else "") + "\n")
     for b in data["branches"]:
         print(f"{b['chance']:6.1%}  {' + '.join(b['labels'])}  ({b['points']} pts)")
         for gw, out, into in b["moves"]:

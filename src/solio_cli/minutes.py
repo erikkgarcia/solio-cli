@@ -50,6 +50,7 @@ def parse(text: str, players: list[tuple[str, str]] | None = None) -> dict[str, 
     """{"name", "club", "minutes", "gw": gameweek if one was written, "part": % chance of it, "chances": the three sliders in % or None}."""
     s = " ".join(text.split())
     how = f"write it like \"Haaland out\" or \"Haaland 30\", not \"{text}\""
+    s = re.sub(r"\b(?:game\s?weeks?|weeks?)\s*(?=\d)", "GW", s, flags=re.I)
     gws = re.findall(r"\bGW\s*(\d{1,2})\b", s, re.I)
     if len(gws) > 1 or re.search(r"GW\s*\d+\s*(?:-|–|to)\s*(?:GW\s*)?\d", s, re.I):
         raise WhatIfError(f"this is for one gameweek only: {how}")
@@ -218,12 +219,48 @@ def _coming_base(page: Page) -> str:
     return next(b for a, b in tree["edges"] if a == "root" and tree["nodes"][b]["kind"] == "infoNode")
 
 
+def usual_minutes(page: Page, base: str, players: list[dict[str, Any]], gw: int) -> list[dict[str, str]]:
+    """Check that everybody can be changed, and add "club" and "usual". Returns Solio's projections. Nothing is changed."""
+    if other := next((p for p in players if p["gw"] and p["gw"] != gw), None):
+        raise WhatIfError(f"GW{other['gw']} is not the coming gameweek (GW{gw}); use What if? for later gameweeks")
+    before = _table(page, base)
+    if _modifications(page):
+        raise WhatIfError("you changed projections in Solio yourself, so nothing was done")
+    for p in players:
+        row = _row(before, p)
+        if not row.get(f"{gw}_xMins"):
+            raise WhatIfError(f"{p['name']} has no match in GW{gw}")
+        p["club"], p["usual"] = row["Team"], round(float(row[f"{gw}_xMins"]))
+    return before
+
+
+def change_minutes(page: Page, base: str, players: list[dict[str, Any]], gw: int) -> list[dict[str, str]]:
+    """Change them in Solio and check it. Returns the new projections. Undone by reset_minutes(), also after an interruption."""
+    STATE_FILE.write_text(json.dumps([describe(p) for p in players]), encoding="utf-8")
+    for p in players:
+        _open_projections(page, base)
+        p["expected"] = set_minutes(page, p, gw)
+    rows = _table(page, base)
+    for p in players:  # never solve with other minutes than asked for
+        got = float(_row(rows, p)[f"{gw}_xMins"])
+        if abs(got - p["expected"]) > 1.5:
+            raise WhatIfError(f"Solio has {got:.0f} minutes for {p['name']} instead of {p['expected']:.0f}")
+    return rows
+
+
+def projected(rows: list[dict[str, str]], gw: int) -> dict[str, float]:
+    return {r["ID"]: float(r[f"{gw}_Pts"]) for r in rows if r.get(f"{gw}_Pts")}
+
+
+def for_file(players: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{"name": p["name"], "club": p["club"], "text": describe(p), "minutes": round(p["expected"]), "usual": p["usual"]} for p in players]
+
+
 def _solved(page: Page, first: str, settings: dict[str, Any], rows: list[dict[str, str]], gw: int) -> dict[str, Any]:
     solve(page, first, settings)
     now, plans = read_result(page, first, None)
     live.look(page)
-    return {"now": now, "points": plans[0]["points"], "moves": plans[0]["moves"],
-            "projected": {r["ID"]: float(r[f"{gw}_Pts"]) for r in rows if r.get(f"{gw}_Pts")}}
+    return {"now": now, "points": plans[0]["points"], "moves": plans[0]["moves"], "projected": projected(rows, gw)}
 
 
 def run(page: Page, players: list[dict[str, Any]], settings: dict[str, Any]) -> dict[str, Any]:
@@ -236,30 +273,13 @@ def run(page: Page, players: list[dict[str, Any]], settings: dict[str, Any]) -> 
     first, base = _coming(page)
     nodes = read_tree(page)["nodes"]
     gw, last = _gw(nodes[first]), max(_gw(n) or 0 for n in nodes.values())
-    if other := next((p for p in players if p["gw"] and p["gw"] != gw), None):
-        raise WhatIfError(f"GW{other['gw']} is not the coming gameweek (GW{gw}); use What if? for later gameweeks")
-    before = _table(page, base)
-    if _modifications(page):
-        raise WhatIfError("you changed projections in Solio yourself, so nothing was done")
-    for p in players:
-        row = _row(before, p)
-        if not row.get(f"{gw}_xMins"):
-            raise WhatIfError(f"{p['name']} has no match in GW{gw}")
-        p["club"], p["usual"] = row["Team"], round(float(row[f"{gw}_xMins"]))
+    before = usual_minutes(page, base, players, gw)
     live.step("Solving with the normal minutes")
     normal = _solved(page, first, settings, before, gw)
     try:
         live.step("Changing the minutes")
         _reload(page)
-        STATE_FILE.write_text(json.dumps([describe(p) for p in players]), encoding="utf-8")
-        for p in players:
-            _open_projections(page, base)
-            p["expected"] = set_minutes(page, p, gw)
-        rows = _table(page, base)
-        for p in players:  # never solve with other minutes than asked for
-            got = float(_row(rows, p)[f"{gw}_xMins"])
-            if abs(got - p["expected"]) > 1.5:
-                raise WhatIfError(f"Solio has {got:.0f} minutes for {p['name']} instead of {p['expected']:.0f}")
+        rows = change_minutes(page, base, players, gw)
         live.step("Solving with your minutes")
         changed = _solved(page, first, settings, rows, gw)
     except Exception:
@@ -269,7 +289,7 @@ def run(page: Page, players: list[dict[str, Any]], settings: dict[str, Any]) -> 
         live.finish("Putting the minutes back")
         reset_minutes(page)
     return {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": last,
-            "players": [{"name": p["name"], "club": p["club"], "text": describe(p), "minutes": round(p["expected"]), "usual": p["usual"]} for p in players], "normal": normal, "changed": changed}
+            "players": for_file(players), "normal": normal, "changed": changed}
 
 
 def main() -> int:

@@ -162,7 +162,8 @@ uv run solio-whatif --show "..."                    # only show the combinations
   Solio's own projections count such a match as certain in one gameweek. `"MCI-MUN moves"` uses the saved percentages, `"MCI-MUN: GW26 40%, GW30 60%"`
   your own. Matches are often linked: when a cup final clashes with a gameweek, each semi-final moves exactly one match. Write that as
   `"FUL-LIV or IPS-CRY moves from GW30"`. A club never gets two moved matches in one gameweek.
-- Something that happens in the coming gameweek itself can't be part of a branch: use `solio-minutes`.
+- Something that happens in the coming gameweek itself can't be part of a branch. Someone who may not play then can be added with the gameweek, like
+  `"Haaland 80% out GW18"` (all forms below). It changes the minutes in every branch, so it adds no combinations. Without later uncertainties, use `solio-minutes`:
 
 ### Someone may not play in the coming gameweek
 

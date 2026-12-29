@@ -1,6 +1,6 @@
 import unittest
 
-from solio_cli.whatif import WhatIfError, _checks, _with_chance, changes, combine, make_tree, parse, shape, team_code, tidy, wrong_minutes
+from solio_cli.whatif import WhatIfError, _checks, _with_chance, changes, combine, make_tree, parse, shape, split, team_code, tidy, wrong_minutes
 
 HAALAND, SAKA = "Haaland out GW18-22: 15%", "Saka back: GW20 20%, GW21 40%, GW22 25%, GW23 15%"
 
@@ -54,6 +54,16 @@ class WhatIf(unittest.TestCase):
                 self.assertEqual(team_code(name), code, name)
         for unclear in ("City", "United", "Man", "Reds", "Blues", "FC", "Albion"):
             self.assertIsNone(team_code(unclear), unclear)
+
+    def test_coming_gameweek_is_not_a_branch(self):
+        later, now = split(["Haaland 80% out GW18", "saka out GW20-22: 15%", "gross 30 gw18", "Ødegaard out GW18: 50%", "Man Utd worse: 30%",
+                            "Haaland out GW20: 10%"], self.PLAYERS, 18)
+        self.assertEqual([u["text"] for u in later], ["Saka out GW20-22: 15%", "Man Utd weaker by 20%: 30%", "Haaland out GW20: 10%"])
+        self.assertEqual([(p["name"], p["minutes"], p["part"], p["gw"]) for p in now], [("Haaland", 0, 80, 18), ("Groß", 30, 100, 18), ("Ødegaard", 0, 50, 18)])
+        for bad, hint in {"Haaland 80% out": "add the gameweek, like \"Haaland 80% out GW18\"", "Halland out GW18": "Did you mean Haaland", "Haaland 40% GW18": "what the percentage"}.items():
+            with self.assertRaises(WhatIfError, msg=bad) as e:
+                split([bad], self.PLAYERS, 18)
+            self.assertIn(hint, str(e.exception))
 
     def test_all_combinations(self):
         leaves = combine([parse(HAALAND), parse(SAKA)], 19, 29)
