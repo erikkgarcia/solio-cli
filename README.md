@@ -41,7 +41,7 @@ your Solio account, unless you use the optional [team file](#your-current-fpl-te
 | | Your own computer | A server that is always on |
 |---|---|---|
 | Good for | Running it yourself when you want a plan | A plan on your phone every day, without doing anything |
-| Log in to Solio | `uv run solio-login --gui` (opens a window) | `scripts/solio-login-remote.sh` (you log in from a laptop, over Tailscale) |
+| Log in to Solio | `uv run solio-login --gui` (opens a window) | `scripts/solio-login-remote.sh` (you log in from a laptop, over Tailscale or SSH) |
 | Run it | `uv run solio` | The same, or automatically with `scripts/setup_scheduled.sh` |
 | What if? and chip plans | From the terminal | From the terminal |
 
@@ -86,12 +86,15 @@ Solio signs in with Google, and that can't be automated (passkeys, 2-step checks
 by hand once. The session is saved in `chrome_profile/` and reused by every run.
 
 - **Machine with a screen:** `uv run solio-login --gui`, log in, wait for "Logged in".
-- **Headless server:** `scripts/solio-login-remote.sh` starts Solio in a browser you control from
-  another device (noVNC, reachable over Tailscale). It prints an address and a one-time password;
-  open it, log in, then press Enter in the terminal. Needs
-  `apt install xvfb x11vnc novnc websockify chromium`.
-  Passkeys don't work through the remote viewer: on Google's page choose **Try another way** and
-  use your password. The noVNC on-screen keyboard is unreliable in iPhone Safari; a laptop is easier.
+- **Server without a screen:** `scripts/solio-login-remote.sh` starts Solio in a browser on the server that you control from another device
+  (with noVNC). It prints the address and a one-time password; open it, log in, then press Enter in the terminal. Needs
+  `apt install xvfb x11vnc novnc websockify chromium`. There are two ways to reach it:
+  - **[Tailscale](https://tailscale.com)**, if the server has it: open the address on any device with Tailscale on.
+  - **SSH tunnel**, used when there is no Tailscale (or with `--ssh`): run `ssh -L 6080:localhost:6080 user@server` on your laptop and open
+    `http://localhost:6080/vnc.html` there.
+
+  Don't open port 6080 to the internet: it gives control of a browser during your Google login. Passkeys don't work through the remote viewer:
+  on Google's page choose **Try another way** and use your password. The noVNC on-screen keyboard is unreliable in iPhone Safari; a laptop is easier.
 - **Check the login:** `uv run solio-login` (exit code 0 = logged in).
 
 When the login expires, `solio` stops with exit code 2 and sends a high-priority ntfy alert (if set up).
