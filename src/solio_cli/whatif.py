@@ -163,7 +163,7 @@ def fold(name: str) -> str:
 
 def team_code(team: str) -> str | None:
     known = {fold(k): v for k, v in CODES.items()} | {fold(v): v for v in CODES.values()}
-    return known.get(fold(team))
+    return known.get(fold(re.sub(r"^A?FC\s+|\s+A?FC$", "", team.strip().replace(".", ""), flags=re.I)))  # "Everton FC", "A.F.C. Bournemouth"
 
 
 def find_team(team: str, players: list[tuple[str, str]] | None) -> str:
@@ -585,7 +585,13 @@ CODES = {"arsenal": "ARS", "aston villa": "AVL", "brighton": "BHA", "bournemouth
          "leeds": "LEE", "leeds united": "LEE", "leicester": "LEI", "liverpool": "LIV", "man city": "MCI", "man utd": "MUN", "newcastle": "NEW",
          "nott'm forest": "NFO", "southampton": "SOU", "spurs": "TOT", "tottenham": "TOT", "tottenham hotspur": "TOT", "sunderland": "SUN", "west ham": "WHU", "wolves": "WOL",
          "manchester city": "MCI", "manchester united": "MUN", "man united": "MUN", "nottingham forest": "NFO", "nottm forest": "NFO", "forest": "NFO",
-         "villa": "AVL", "newcastle united": "NEW", "west ham united": "WHU", "leicester city": "LEI", "ipswich town": "IPS", "coventry city": "COV"}
+         "villa": "AVL", "newcastle united": "NEW", "west ham united": "WHU", "leicester city": "LEI", "ipswich town": "IPS", "coventry city": "COV",
+         # other common spellings (most from github.com/openfootball/clubs); nothing that can mean two clubs, like "City", "United" or "Reds"
+         "man u": "MUN", "manchester u": "MUN", "manchester utd": "MUN", "man c": "MCI", "manchester c": "MCI", "palace": "CRY", "c palace": "CRY",
+         "crystal p": "CRY", "a villa": "AVL", "brighton hove": "BHA", "brighton and hove": "BHA", "brighton hove albion": "BHA",
+         "brighton and hove albion": "BHA", "b'mouth": "BOU", "leeds utd": "LEE", "newcastle utd": "NEW", "n forest": "NFO", "notts forest": "NFO",
+         "nott forest": "NFO", "nottham forest": "NFO", "soton": "SOU", "hotspur": "TOT", "tottenham h": "TOT", "west ham utd": "WHU",
+         "wolverhampton": "WOL", "wolverhampton wanderers": "WOL"}
 
 
 def team_strengths(page: Page) -> dict[str, tuple[float, float]]:

@@ -1,6 +1,6 @@
 import unittest
 
-from solio_cli.whatif import WhatIfError, _checks, _with_chance, changes, combine, make_tree, parse, shape, tidy, wrong_minutes
+from solio_cli.whatif import WhatIfError, _checks, _with_chance, changes, combine, make_tree, parse, shape, team_code, tidy, wrong_minutes
 
 HAALAND, SAKA = "Haaland out GW18-22: 15%", "Saka back: GW20 20%, GW21 40%, GW22 25%, GW23 15%"
 
@@ -44,6 +44,16 @@ class WhatIf(unittest.TestCase):
                 tidy(bad, self.PLAYERS)
             self.assertIn(hint, str(e.exception))
         self.assertEqual(tidy("Nobody out GW19: 5%"), "Nobody out GW19: 5%")  # no saved list: Solio checks the name later
+
+    def test_team_names(self):
+        for code, names in {"MUN": ["Man U", "Man. United", "Manchester Utd.", "man utd"], "MCI": ["Man. City", "Manchester City FC"], "CRY": ["Palace", "C. Palace"],
+                            "BHA": ["Brighton & Hove Albion", "Brighton and Hove Albion"], "BOU": ["AFC Bournemouth", "A.F.C. Bournemouth", "B'mouth"],
+                            "NFO": ["Nott'm Forest", "Notts Forest", "Forest"], "TOT": ["Spurs", "Tottenham", "Hotspur"], "SUN": ["Sunderland AFC"],
+                            "LEE": ["Leeds", "Leeds Utd"], "NEW": ["Newcastle Utd"], "WOL": ["Wolverhampton Wanderers FC"], "HUL": ["Hull City AFC"]}.items():
+            for name in names:
+                self.assertEqual(team_code(name), code, name)
+        for unclear in ("City", "United", "Man", "Reds", "Blues", "FC", "Albion"):
+            self.assertIsNone(team_code(unclear), unclear)
 
     def test_all_combinations(self):
         leaves = combine([parse(HAALAND), parse(SAKA)], 19, 29)
