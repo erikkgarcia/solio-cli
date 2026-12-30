@@ -58,17 +58,3 @@ def get_default_settings() -> dict[str, Any]:
         "decision_disruption_probability": 0.5,
         "risk_preference": 0.0,
     }
-
-
-def main():
-    """`solio-settings`: show the settings in solver_settings.yaml."""
-    try:
-        settings = load_solver_settings()
-    except SettingsError as e:
-        raise SystemExit(f"ERROR: {e}") from None
-    print("\nCurrent Settings:")
-    print(yaml.dump(settings, default_flow_style=False, sort_keys=False))
-
-
-if __name__ == "__main__":
-    main()

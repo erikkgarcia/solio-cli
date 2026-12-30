@@ -151,17 +151,3 @@ def latest_results_file() -> Path | None:
 
     files = sorted(OUTPUT_DIR.glob("results_*.json"), key=lambda f: f.stat().st_mtime)
     return files[-1] if files else None
-
-
-def main():
-    """`solio-parse`: print the most recent saved result."""
-    f = latest_results_file()
-    if not f:
-        print("No results_*.json files in the output folder yet.")
-        return
-    print(f"Parsing: {f}\n")
-    print(format_results_text(parse_results_file(f)))
-
-
-if __name__ == "__main__":
-    main()

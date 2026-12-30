@@ -83,5 +83,4 @@ src/solio_cli/
 scripts/        # login helper, scheduler setup, wrappers
 docs/           # these pages
 tests/          # `uv run python -m unittest discover -s tests`, without a browser
-legacy/         # old email delivery and old-site exploration scripts (not used)
 ```
