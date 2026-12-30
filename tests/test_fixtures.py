@@ -2,7 +2,7 @@ import unittest
 
 from solio_cli.chips import parse_match, parse_plan, parse_rows
 from solio_cli.fixtures import _is_right
-from solio_cli.whatif import WhatIfError, combine, make_tree, parse, reduce, tidy, weeks_added, within
+from solio_cli.whatif import WhatIfError, combine, make_tree, parse, parse_fixture, reduce, tidy, weeks_added, within
 
 CHANCES = {"EVE-TOT": {"week": 30, "chances": {25: 3, 30: 82, 32: 3, 35: 6, 36: 6}}, "FUL-LIV": {"week": 25, "chances": {25: 60, 30: 19, 32: 7, 35: 7, 36: 7}},
            "IPS-CRY": {"week": 30, "chances": {25: 2, 26: 2, 30: 81, 32: 3, 35: 6, 36: 6}},
@@ -29,7 +29,7 @@ class Fixtures(unittest.TestCase):
 
     def test_only_what_shows_in_the_plan(self):
         found = options(ONE, 19, 29)["options"]
-        self.assertEqual([(o["label"], round(o["chance"], 2)) for o in found], [("FUL-LIV in GW25", 0.62), ("FUL-LIV or IPS-CRY not in GW19–29", 0.38)])
+        self.assertEqual([(o["label"], round(o["chance"], 2)) for o in found], [("FUL-LIV in GW25", 0.6), ("FUL-LIV or IPS-CRY not in GW19–29", 0.4)])
         self.assertAlmostEqual(sum(o["chance"] for o in found), 1)
         with self.assertRaises(WhatIfError):
             options(ONE, 19, 24)
@@ -47,6 +47,11 @@ class Fixtures(unittest.TestCase):
         leaves = combine(both, 19, 29)
         self.assertEqual([round(leaf["chance"], 2) for leaf in leaves], [0.5, 0.5])
         self.assertTrue(all(len(set(leaf["where"].values())) == 2 for leaf in leaves))
+
+    def test_unlikely_weeks_stay_with_their_match(self):
+        text = "FUL-LIV or IPS-CRY moves from GW30: FUL-LIV GW25 60%, FUL-LIV GW32 21%, IPS-CRY GW25 2%, IPS-CRY GW26 2%, IPS-CRY GW32 15%"
+        u = within(parse_fixture(text, {}), 20, 30)
+        self.assertEqual([(o["moved"], round(o["chance"], 3)) for o in u["options"]], [("FUL-LIV", 0.6), ("FUL-LIV", 0.21), ("IPS-CRY", 0.19)])
 
     def test_fewer_combinations_keep_all_the_chance(self):
         every = combine([options(ONE, 19, 36), options(TWO, 19, 36)], 19, 36)

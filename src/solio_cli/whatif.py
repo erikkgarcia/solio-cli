@@ -249,14 +249,19 @@ def within(u: dict[str, Any], start: int, end: int) -> dict[str, Any]:
         where = {m: w if w and start <= w <= end else None for m, w in first["where"].items()}
         label = first["label"] if len(group) == 1 and where[first["moved"]] else \
             f"{' or '.join(dict.fromkeys(o['moved'] for o in group))} not in GW{start}–{end}"
-        out.append(first | {"label": label, "chance": sum(o["chance"] for o in group), "where": where})
+        out.append(first | {"label": label, "chance": sum(o["chance"] for o in group), "where": where, "all_moved": {o["moved"] for o in group}})
     if len(out) > 2:
         likely = [o for o in out if o["chance"] >= SMALL]
-        out = likely if len(likely) > 1 else sorted(out, key=lambda o: -o["chance"])[:2]
+        likely = likely if len(likely) > 1 else sorted(out, key=lambda o: -o["chance"])[:2]
+        for o in [o for o in out if o not in likely]:  # its chance goes to the same match in other weeks: how likely it is to move must stay the same
+            same = [x for x in likely if o["moved"] in x["all_moved"]] or likely
+            total = sum(x["chance"] for x in same)
+            likely = [x | {"chance": x["chance"] * (1 + o["chance"] / total)} if x in same else x for x in likely]
+        out = likely
     if len(out) < 2:
         raise WhatIfError(f"\"{u['text']}\" changes nothing in GW{start}–{end}, the gameweeks after the coming one")
     total = sum(o["chance"] for o in out)
-    return u | {"options": [o | {"chance": o["chance"] / total} for o in out]}
+    return u | {"options": [{k: v for k, v in o.items() if k != "all_moved"} | {"chance": o["chance"] / total} for o in out]}
 
 
 def parse(text: str) -> dict[str, Any]:
@@ -914,8 +919,8 @@ def set_weights(page: Page, tree: dict[str, Any], new: dict[str, Any]) -> None:
 
 
 def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any], checks: bool, limit: int,
-        players: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """players: other minutes in the coming gameweek, for all branches."""
+        players: list[dict[str, Any]] | None = None, best: int = 0) -> dict[str, Any]:
+    """players: other minutes in the coming gameweek, for all branches. best: solve only this many combinations, see reduce()."""
     from . import minutes  # here, because minutes uses this module
     started, players = time.time(), players or []
     live.begin(5 + checks + (1 + checks if players else 0))
@@ -928,7 +933,10 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
     first = first_plan_node(old)
     gw, end = _gw(old["nodes"][first]), max(_gw(n) or 0 for n in old["nodes"].values())
     uncertainties = [within(u, gw + 1, end) for u in uncertainties]
-    leaves = combine(uncertainties, gw + 1, end)
+    leaves = every = combine(uncertainties, gw + 1, end)
+    if best:
+        leaves = reduce(every, best)
+        print(f"{len(every)} combinations, solved as {len(leaves)}.")
     if len(leaves) > limit:
         raise WhatIfError(f"{len(leaves)} branches is more than the maximum of {limit}")
     show(uncertainties, leaves)
@@ -967,7 +975,7 @@ def run(page: Page, uncertainties: list[dict[str, Any]], settings: dict[str, Any
         for plan in plans:
             plan["chance"] = next(leaf["chance"] for leaf in leaves if leaf["labels"] == plan["labels"])
         data = {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": end, "scenarios": [u["text"] for u in uncertainties] + [f"{minutes.describe(p)} GW{gw}" for p in players],
-                "now": now, "branches": plans, "checks": [], "seconds": {"build": round(built), "solve": round(solved)}} | extra_data
+                "now": now, "branches": plans, "combinations": len(every), "checks": [], "seconds": {"build": round(built), "solve": round(solved)}} | extra_data
         extra = _checks(uncertainties) if checks else []
         for i, (n, option, chance) in enumerate(extra, 1):
             live.step(f"Would it change if this were certain? ({i} of {len(extra)}) {uncertainties[n]['options'][option]['label']}", new=i == 1)
@@ -1064,6 +1072,8 @@ def main() -> int:
     ap.add_argument("--from", type=int, default=0, dest="gw", metavar="gw", help="the coming gameweek (default: from the last saved projections)")
     ap.add_argument("--no-checks", action="store_true", help="don't check whether other percentages change the move (faster)")
     ap.add_argument("--max", type=int, default=MAX_BRANCHES, help=f"maximum number of branches (default {MAX_BRANCHES})")
+    ap.add_argument("--best", type=int, default=0, metavar="n", help="only for matches that may move: solve the n combinations that represent all of them best "
+                    "(without checks), and save them as output/branched_<time>.json")
     ap.add_argument("--clean", action="store_true", help="only remove branches left by an interrupted run")
     args = ap.parse_args()
     try:
@@ -1071,6 +1081,8 @@ def main() -> int:
         uncertainties, players = split(args.scenarios, saved_players(), coming)
         if not uncertainties and not players and not args.clean:
             ap.error("give at least one uncertainty")
+        if args.best and (args.best < 2 or players or any(u["options"][0]["kind"] != "fixture" for u in uncertainties)):
+            raise WhatIfError("--best needs 2 or more, and is only for matches that may move")
         if args.show:
             from .minutes import describe  # here, because minutes uses this module
             for p in players:
@@ -1080,6 +1092,7 @@ def main() -> int:
             last = min(LAST_GW, args.gw + int(load_solver_settings(verbose=False).get("horizon_weeks") or 12) - 1) if args.gw else LAST_GW
             uncertainties = [within(u, args.gw + 1, last) for u in uncertainties]
             leaves = combine(uncertainties, args.gw + 1, LAST_GW)
+            leaves = reduce(leaves, args.best) if args.best else leaves
             if len(leaves) > args.max:
                 raise WhatIfError(f"{len(leaves)} branches is more than the maximum of {args.max}")
             show(uncertainties, leaves)
@@ -1099,7 +1112,7 @@ def main() -> int:
         if args.clean:
             clean_up(page)
             return 0
-        data = run(page, uncertainties, load_solver_settings(verbose=False), not args.no_checks, args.max, players)
+        data = run(page, uncertainties, load_solver_settings(verbose=False), not (args.no_checks or args.best), args.max, players, args.best)
     except live.Stopped:
         clean_up(page)  # does nothing if that is already done
         print("\nStopped.")
@@ -1114,7 +1127,7 @@ def main() -> int:
         live.stop()
         context.close()
         playwright.stop()
-    file = OUTPUT_DIR / f"whatif_{datetime.now():%Y%m%d_%H%M%S}.json"
+    file = OUTPUT_DIR / f"{'branched' if args.best else 'whatif'}_{datetime.now():%Y%m%d_%H%M%S}.json"
     file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\nGW{data['gameweek']} now: {move_text(data['now'])}" + (
         f"  (with Solio's own minutes: {move_text(data['normal']['now'])})" if "normal" in data else "") + "\n")

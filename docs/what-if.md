@@ -62,6 +62,13 @@ Solio counts such a match as certain in one gameweek. Its fixture board also sho
 often linked: when a cup final clashes with a gameweek, each semi-final moves exactly one match. That is what `FUL-LIV or IPS-CRY moves from GW30` is for.
 A club never gets two moved matches in one gameweek.
 
+With two pairs of matches there are quickly 12 or more combinations. `--best 5` solves only the five that represent all of them best, and saves the result as
+`output/branched_<time>.json`:
+
+```bash
+uv run solio-whatif --best 5 "FUL-LIV or IPS-CRY moves from GW30" "EVE-TOT or MCI-MUN moves from GW30"     # about 4 minutes
+```
+
 ## Chip plans
 
 ```bash
