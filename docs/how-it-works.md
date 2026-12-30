@@ -28,8 +28,9 @@ up. What to update:
 | Settings, solving, reading the plan | `solve.py` |
 | The plan tree | `plan.py` |
 | Making branches, players, team strength | `edits.py` |
-| Removing branches, resetting minutes | `cleanup.py` |
+| Removing branches and locks, resetting minutes | `cleanup.py` |
 | Minutes in the coming gameweek | `minutes.py` |
+| Locked and banned players | `limits.py` |
 | Matches that may move | `fixtures.py` |
 | Chip plans | `chips.py` |
 | Entering your FPL team | `base_team.py` |
@@ -46,6 +47,7 @@ up. What to update:
 | `output/fixture_chances.json` | Matches that may move, and how likely each gameweek is |
 | `output/whatif_<time>.json` | Best move now and the plan per branch |
 | `output/minutes_<time>.json` | The plan with normal and with changed minutes |
+| `output/cost_<time>.json` | What it costs to keep or avoid players, with the plans |
 | `output/market.json` | Latest market data and its changes over 1 day and 8 hours |
 | `output/chips_<time>.json` / `compare_<time>.json` | Chip plans made by Solio / your own, with the transfers |
 | `debug/` | Screenshots of failed runs |
@@ -66,6 +68,8 @@ src/solio_cli/
   market.py     # `solio-market`, reads the market data page
   fixtures.py   # the fixture board: matches that may move
   minutes.py    # `solio-minutes`, other minutes in the coming gameweek
+  cost.py       # `solio-cost`, what it costs to keep or avoid a player
+  limits.py     # Solio's window for locked and banned players
   whatif.py     # `solio-whatif`, the best move now when the future can go several ways
   scenarios.py  # reads what you write, like "Haaland out GW20-23: 15%"; player and club names
   branches.py   # which combinations are possible, and the branches they need

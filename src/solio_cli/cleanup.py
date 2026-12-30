@@ -12,6 +12,7 @@ from playwright.sync_api import Page
 
 from . import live
 from .config import OUTPUT_DIR
+from .limits import set_limits, still_set
 from .plan import (
     FULL,
     children,
@@ -31,6 +32,7 @@ from .solve import set_horizon
 
 BRANCHES_FILE = OUTPUT_DIR / "whatif_state.json"  # the plan as it was, and the branches that were made
 MINUTES_FILE = OUTPUT_DIR / "minutes_state.json"  # the changed minutes
+LIMITS_FILE = OUTPUT_DIR / "cost_state.json"  # the players that a run locked or banned
 
 
 def save_state(page: Page) -> None:
@@ -106,10 +108,33 @@ def reset_minutes(page: Page) -> None:
     print("The minutes in Solio are as they were.")
 
 
+def save_limits(limits: list[dict[str, Any]]) -> None:
+    temp = LIMITS_FILE.with_suffix(".tmp")
+    temp.write_text(json.dumps(limits), encoding="utf-8")
+    os.replace(temp, LIMITS_FILE)
+
+
+@live.no_stop()
+def remove_limits(page: Page) -> None:
+    """Unlock and unban the players of an interrupted or finished run, and nobody else. Does nothing when there is nothing to undo."""
+    if not LIMITS_FILE.exists():
+        return
+    limits = json.loads(LIMITS_FILE.read_text(encoding="utf-8"))
+    reload(page)
+    set_limits(page, limits, False)
+    page.wait_for_timeout(2500)  # let Solio save
+    reload(page)
+    if still_set(page, limits):
+        raise WhatIfError("PLAYERS ARE STILL LOCKED OR BANNED IN SOLIO. Remove them there: Optimise -> Constraints")
+    LIMITS_FILE.unlink()
+    print("The locked and banned players in Solio are as they were.")
+
+
 @live.no_stop()
 def clean_up(page: Page) -> None:
     """Remove the branches that a run made, and check that the plan is the same. Never removes the old plan or a branch that the user made since."""
     reset_minutes(page)
+    remove_limits(page)
     if not BRANCHES_FILE.exists():
         return
     old = json.loads(BRANCHES_FILE.read_text(encoding="utf-8"))

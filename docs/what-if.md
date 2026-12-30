@@ -26,6 +26,7 @@ Run `uv run solio` once first: names are checked against the player list it save
 | A match may move, with Solio's percentages | `MCI-MUN moves` | whatif |
 | The same with your own percentages | `MCI-MUN: GW26 40%, GW30 60%` | whatif |
 | Exactly one of two matches moves | `FUL-LIV or IPS-CRY moves from GW30` | whatif |
+| Keep someone, or never buy someone | `keep Haaland`, `avoid Saka` | cost |
 | A chip plan | `WC32 BB34 TC35 FH29` | chips `--compare` |
 
 - **Looser wording works too:** `gross injured gw19 to 22 15%`, `Man United worse: 30%` (20% weaker unless you say how much).
@@ -42,6 +43,21 @@ uv run solio-minutes --show "..."                # only show how it is understoo
 
 With few minutes a player comes on but doesn't reach 60 minutes. If you changed projections in Solio yourself, nothing is done, because Solio can only
 reset all of them together.
+
+## Keep or avoid a player
+
+```bash
+uv run solio-cost "keep Haaland"                 # also "don't sell Haaland"
+uv run solio-cost "keep Haaland" "avoid Saka"    # also "never buy Saka": each on its own, and both together
+```
+
+This shows how many points your plan loses if you insist, for example `Keep Haaland: costs 2.1 points`, with the transfers of each plan.
+
+- It counts for the whole plan, from the coming gameweek to the last one.
+- `keep` is for players in your team, `avoid` for players who are not. At most 5 players at a time.
+- If the best plan already does what you want, it costs nothing.
+- Solio counts your points without knowing why you want this, so a small cost can be worth it.
+- It takes about 1 minute, plus about 45 seconds for each plan that has to be solved again.
 
 ## Later gameweeks
 
@@ -86,10 +102,11 @@ little every time: see plans less than about 5 points apart as a tie.
 
 ## What happens in your Solio account
 
-Branches, changed minutes and moved matches are saved in **your Solio account** while a run is going. Don't change your plan there until it is done.
+Branches, changed minutes, moved matches and locked or banned players are saved in **your Solio account** while a run is going. Don't change your plan there until it is done.
 
+- `solio-cost` puts players on Solio's lists of locked and banned players (**Optimise → Constraints**). If you have players there yourself, it changes nothing.
 - Afterwards they are removed, and the plan is compared with how it was.
-- If a run is interrupted, the next run of `solio`, `solio-whatif`, `solio-minutes` or `solio-chips` cleans up. To do it right away: `uv run solio-whatif --clean`.
+- If a run is interrupted, the next run of `solio`, `solio-whatif`, `solio-minutes`, `solio-cost` or `solio-chips` cleans up. To do it right away: `uv run solio-whatif --clean`.
 - If your plan already has branches of your own, `solio-whatif` changes nothing.
 - If it ever can't clean up, it says so. You can then delete the branches in Solio yourself, and use **Projections → Reset Projections**. **Configure → Reset Plan**
   also works, but wipes everything you planned there, without undo.

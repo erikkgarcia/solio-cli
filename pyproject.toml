@@ -13,6 +13,7 @@ dependencies = [
 [project.scripts]
 solio = "solio_cli.main:main"
 solio-chips = "solio_cli.chips:main"
+solio-cost = "solio_cli.cost:main"
 solio-login = "solio_cli.login:main"
 solio-minutes = "solio_cli.minutes:main"
 solio-market = "solio_cli.market:main"

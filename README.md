@@ -103,10 +103,11 @@ uv run solio --risk -0.5         # -1 cautious .. 1 aggressive
 |---|---|
 | Does my move change if someone may not play in the coming gameweek? | `uv run solio-minutes "Haaland 80% out"` |
 | What is the best move now if later gameweeks are uncertain? | `uv run solio-whatif "Haaland out GW20-23: 15%"` |
+| How many points does it cost to keep someone, or never buy someone? | `uv run solio-cost "keep Haaland" "avoid Saka"` |
 | When should I use my chips? | `uv run solio-chips` |
 | How likely are goals and clean sheets per match? | `uv run solio-market` (read-only, saved in `output/market.json`) |
 
-The first three are explained in [What if? and chip plans](docs/what-if.md).
+The first four are explained in [What if? and chip plans](docs/what-if.md).
 
 ## Solver settings
 
