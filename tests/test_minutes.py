@@ -1,7 +1,7 @@
 import unittest
 
 from solio_cli.minutes import area, describe, parse, parse_all, shares, wanted
-from solio_cli.whatif import WhatIfError
+from solio_cli.scenarios import WhatIfError
 
 PLAYERS = [("Haaland", "Man City"), ("Groß", "Brighton"), ("Wilson", "Leeds United"), ("Wilson", "Brentford"), ("B.Fernandes", "Man Utd")]
 

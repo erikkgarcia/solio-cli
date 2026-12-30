@@ -1,6 +1,10 @@
 import unittest
 
-from solio_cli.whatif import WhatIfError, _checks, _with_chance, changes, combine, make_tree, parse, shape, split, team_code, tidy, wrong_minutes
+from solio_cli.branches import changes, combine, make_tree, which_checks, with_chance
+from solio_cli.edits import wrong_minutes
+from solio_cli.plan import shape
+from solio_cli.scenarios import WhatIfError, parse, team_code, tidy
+from solio_cli.whatif import split
 
 HAALAND, SAKA = "Haaland out GW18-22: 15%", "Saka back: GW20 20%, GW21 40%, GW22 25%, GW23 15%"
 
@@ -102,8 +106,8 @@ class WhatIf(unittest.TestCase):
 
     def test_checks(self):
         u = [parse(HAALAND), parse(SAKA)]
-        self.assertEqual(_checks(u), [(0, 1, 0.99), (1, 0, 0.99), (1, 3, 0.99)])
-        self.assertAlmostEqual(sum(o["chance"] for o in _with_chance(u[1], 3, 0.99)["options"]), 1)
+        self.assertEqual(which_checks(u), [(0, 1, 0.99), (1, 0, 0.99), (1, 3, 0.99)])
+        self.assertAlmostEqual(sum(o["chance"] for o in with_chance(u[1], 3, 0.99)["options"]), 1)
         self.assertEqual(changes(u[0]["options"][0], 19, 29), {})
 
     def test_minutes_are_checked(self):

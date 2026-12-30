@@ -27,15 +27,18 @@ from dotenv import load_dotenv
 from playwright.sync_api import Page
 
 from .base_team import CHIPS, BaseTeamError, chip_plan_button
-from .browser import create_browser_context
+from .branches import combine, reduce, within
+from .browser import browser_page
+from .cleanup import clean_up, save_state
 from .config import OUTPUT_DIR
 from . import live
+from .edits import add_branches, on_board
 from .login import open_solio
 from .main import _alert
+from .plan import PLANS_JS, click_node, week_of, first_plan_node, read_tree, reload
+from .scenarios import WhatIfError, parse, tidy
 from .settings import SettingsError, load_solver_settings
 from .fixtures import place
-from .whatif import (PLANS_JS, STOPPED, WhatIfError, _click, _gw, add_branches, clean_up, combine, first_plan_node, on_board, parse, read_tree, reduce,
-                     save_state, tidy, within)
 from .solve import EXTRACT_JS, SolveError, _screenshot, apply_settings, open_optimise_tab
 
 ROWS_JS = r"""
@@ -142,7 +145,7 @@ def run(page: Page, settings: dict[str, Any], chips: list[str], first: int, last
     try:
         apply_settings(page, settings)
         longer = read_tree(page)
-        gw, end = _gw(longer["nodes"][now]), max(_gw(n) or 0 for n in longer["nodes"].values())
+        gw, end = week_of(longer["nodes"][now]), max(week_of(n) or 0 for n in longer["nodes"].values())
         every = combine([within(u, gw + 1, end) for u in fixtures], gw + 1, end)
         leaves = reduce(every, versions)
         print(f"{len(every)} combinations, solved as {len(leaves)}.")
@@ -151,12 +154,10 @@ def run(page: Page, settings: dict[str, Any], chips: list[str], first: int, last
         for leaf in leaves:
             print(f"\n{leaf['chance']:.0%}  {' + '.join(leaf['labels'])}")
             if done:
-                page.reload(wait_until="domcontentloaded")  # without the previous drafts
-                page.locator(".react-flow__node-planNode").first.wait_for(timeout=60000)
-                page.wait_for_timeout(3000)
-            _click(page, node)
+                reload(page, optimise=False)  # without the previous drafts
+            click_node(page, node)
             on_board(page, lambda: place(page, leaf["where"], end))  # noqa: B023
-            _click(page, now)
+            click_node(page, now)
             apply_settings(page, settings)
             data = compare(page, settings, chips, first, last, wanted)
             done.append({"chance": leaf["chance"], "labels": leaf["labels"], "where": leaf["where"], "plans": data["plans"]})
@@ -192,7 +193,7 @@ def _weeks_shown(page: Page) -> dict[str, dict[str, Any]]:
     """The solved plan in the tree: {gameweek: {"moves", "chip", "new"}}."""
     tree, moves, out = read_tree(page), page.evaluate(PLANS_JS), {}
     for i, node in tree["nodes"].items():
-        gw = _gw(node)
+        gw = week_of(node)
         if gw:
             chip = next((x for x in node["lines"] if x in CHIPS), None)
             changed = next((int(m[1]) for x in node["lines"] if (m := re.fullmatch(r"(\d+)/15", x))), None)
@@ -271,16 +272,16 @@ def run_compare(page: Page, settings: dict[str, Any], plans: list[list[list[Any]
         apply_settings(page, settings)
         tree = read_tree(page)
         now = first_plan_node(tree)
-        gw, last = _gw(tree["nodes"][now]), max(_gw(n) or 0 for n in tree["nodes"].values())
+        gw, last = week_of(tree["nodes"][now]), max(week_of(n) or 0 for n in tree["nodes"].values())
         outside = [g for g in (*where.values(), *(g for plan in plans for _, g in plan)) if not gw <= g <= last]
         if outside:
             raise WhatIfError(f"GW{outside[0]} is not in GW{gw}-{last}, the gameweeks Solio can plan now")
         if where:
             live.step("Moving the matches to the gameweeks you chose")
             node = add_branches(page, now, 1)[0]
-            _click(page, node)
+            click_node(page, node)
             on_board(page, lambda: place(page, where, last))
-            _click(page, now)
+            click_node(page, now)
             apply_settings(page, settings)
         return {"created": datetime.now().isoformat(timespec="seconds"), "gameweek": gw, "last": last, "where": where,
                 "plans": solve_plans(page, plans, settings)}
@@ -351,29 +352,26 @@ def main() -> int:
     except SettingsError as e:
         print(f"ERROR: {e}")
         return 2
-    playwright, context = create_browser_context(headless=True, sharp=args.live)
-    page = context.pages[0] if context.pages else context.new_page()
-    try:
-        open_solio(page)
-        if args.live:
-            live.start(page)
-        data = run_compare(page, settings, own, where) if own else run(page, settings, chips, args.first, args.last, args.plans, fixtures, args.versions)
-    except live.Stopped:
-        clean_up(page)  # does nothing if that is already done
-        print("\nStopped.")
-        return STOPPED
-    except WhatIfError as e:
-        print(f"\nERROR: {e}")
-        return 2
-    except Exception as e:
-        _screenshot(page, "chips_error")
-        print(f"\nERROR: {type(e).__name__}: {e}")
-        _alert("chip plans failed", f"{type(e).__name__}: {e}\n\nThe normal runs are not affected.", not args.no_notify)
-        return 1
-    finally:
-        live.stop()
-        context.close()
-        playwright.stop()
+    with browser_page(sharp=args.live) as page:
+        try:
+            open_solio(page)
+            if args.live:
+                live.start(page)
+            data = run_compare(page, settings, own, where) if own else run(page, settings, chips, args.first, args.last, args.plans, fixtures, args.versions)
+        except live.Stopped:
+            clean_up(page)  # does nothing if that is already done
+            print("\nStopped.")
+            return live.STOPPED
+        except WhatIfError as e:
+            print(f"\nERROR: {e}")
+            return 2
+        except Exception as e:
+            _screenshot(page, "chips_error")
+            print(f"\nERROR: {type(e).__name__}: {e}")
+            _alert("chip plans failed", f"{type(e).__name__}: {e}\n\nThe normal runs are not affected.", not args.no_notify)
+            return 1
+        finally:
+            live.stop()
     file = OUTPUT_DIR / f"{'compare' if own else 'chips'}_{datetime.now():%Y%m%d_%H%M%S}.json"
     file.write_text(json.dumps(data, indent=2), encoding="utf-8")
     print(f"Saved: {file}\n")

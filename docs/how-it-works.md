@@ -26,7 +26,9 @@ up. What to update:
 |---|---|
 | Login | `login.py` |
 | Settings, solving, reading the plan | `solve.py` |
-| Branches, players, team strength | `whatif.py` |
+| The plan tree | `plan.py` |
+| Making branches, players, team strength | `edits.py` |
+| Removing branches, resetting minutes | `cleanup.py` |
 | Minutes in the coming gameweek | `minutes.py` |
 | Matches that may move | `fixtures.py` |
 | Chip plans | `chips.py` |
@@ -64,7 +66,12 @@ src/solio_cli/
   market.py     # `solio-market`, reads the market data page
   fixtures.py   # the fixture board: matches that may move
   minutes.py    # `solio-minutes`, other minutes in the coming gameweek
-  whatif.py     # `solio-whatif`, branches for uncertain players and teams
+  whatif.py     # `solio-whatif`, the best move now when the future can go several ways
+  scenarios.py  # reads what you write, like "Haaland out GW20-23: 15%"; player and club names
+  branches.py   # which combinations are possible, and the branches they need
+  plan.py       # the plan tree on the page: reading, clicking, solving
+  edits.py      # makes the branches in Solio and changes players, teams and matches in them
+  cleanup.py    # puts your plan back, also after an interrupted run
   parser.py     # result data + text summary
   notify.py     # ntfy notification
   settings.py   # solver_settings.yaml

@@ -17,7 +17,7 @@ from typing import Any
 from dotenv import load_dotenv
 from playwright.sync_api import Page
 
-from .browser import ProfileBusy, create_browser_context
+from .browser import ProfileBusy, browser_page
 from .config import OUTPUT_DIR
 from .login import open_solio
 
@@ -105,20 +105,16 @@ def main() -> int:
     load_dotenv()
     argparse.ArgumentParser(description="Save Solio's market data to output/market.json").parse_args()
     try:
-        playwright, context = create_browser_context(headless=True, wait_s=0)
+        with browser_page(wait_s=0) as page:
+            try:
+                open_solio(page, team=False)
+                data = read_market(page)
+            except Exception as e:
+                print(f"ERROR: {type(e).__name__}: {e}")
+                return 1
     except ProfileBusy as e:
         print(f"Skipped: {e}")
         return 75  # try again later
-    try:
-        page = context.pages[0] if context.pages else context.new_page()
-        open_solio(page, team=False)
-        data = read_market(page)
-    except Exception as e:
-        print(f"ERROR: {type(e).__name__}: {e}")
-        return 1
-    finally:
-        context.close()
-        playwright.stop()
     if not data["matches"]:
         print("ERROR: no complete matches")
         return 1

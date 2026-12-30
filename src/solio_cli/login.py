@@ -12,7 +12,7 @@ import time
 
 from playwright.sync_api import Page
 
-from .browser import create_browser_context
+from .browser import browser_page
 from .config import PROJECT_ROOT, SOLIO_URL
 
 LOGIN_HELP = (
@@ -84,9 +84,7 @@ def main() -> int:
                     help="Open a visible browser to log in by hand (needs a screen)")
     args = ap.parse_args()
 
-    playwright, context = create_browser_context(headless=not args.gui)
-    try:
-        page = context.pages[0] if context.pages else context.new_page()
+    with browser_page(headless=not args.gui) as page:
         page.goto(SOLIO_URL, wait_until="domcontentloaded", timeout=60000)
         state = login_state(page)
         if state == "in":
@@ -107,9 +105,6 @@ def main() -> int:
                 pass
         print("Gave up waiting for the login.")
         return 1
-    finally:
-        context.close()
-        playwright.stop()
 
 
 if __name__ == "__main__":

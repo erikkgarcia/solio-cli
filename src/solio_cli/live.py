@@ -20,6 +20,7 @@ EVERY_S = 0.7
 AWAY_S = 6  # seconds without a request before the pictures stop
 WIDE = {"width": 2200, "height": 1200}
 LOOK_S = 25  # how long the solved plan stays on the screen
+STOPPED = 3  # exit code
 _on = False
 _showing = False
 _last = 0.0

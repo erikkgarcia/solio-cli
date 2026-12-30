@@ -1,8 +1,10 @@
 import unittest
 
 from solio_cli.chips import parse_match, parse_plan, parse_rows
+from solio_cli.branches import combine, make_tree, reduce, within
+from solio_cli.cleanup import weeks_added
 from solio_cli.fixtures import _is_right
-from solio_cli.whatif import WhatIfError, combine, make_tree, parse, parse_fixture, reduce, tidy, weeks_added, within
+from solio_cli.scenarios import WhatIfError, parse, parse_fixture, tidy
 
 CHANCES = {"EVE-TOT": {"week": 30, "chances": {25: 3, 30: 82, 32: 3, 35: 6, 36: 6}}, "FUL-LIV": {"week": 25, "chances": {25: 60, 30: 19, 32: 7, 35: 7, 36: 7}},
            "IPS-CRY": {"week": 30, "chances": {25: 2, 26: 2, 30: 81, 32: 3, 35: 6, 36: 6}},
@@ -12,7 +14,7 @@ ONE, TWO = "FUL-LIV or IPS-CRY moves from GW30", "EVE-TOT or MCI-MUN moves from 
 
 def options(text, start, end):
     from unittest.mock import patch
-    with patch("solio_cli.whatif.saved_chances", return_value=CHANCES):
+    with patch("solio_cli.scenarios.saved_chances", return_value=CHANCES):
         return within(parse(tidy(text)), start, end)
 
 

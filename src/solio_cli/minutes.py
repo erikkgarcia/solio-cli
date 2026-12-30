@@ -29,15 +29,16 @@ from dotenv import load_dotenv
 from playwright.sync_api import Page
 
 from . import live
-from .browser import create_browser_context
+from .browser import browser_page
+from .cleanup import MINUTES_FILE, clean_up, reset_minutes
 from .config import OUTPUT_DIR
+from .edits import MINUTES, read_minutes, open_player
 from .login import open_solio
+from .plan import week_of, modifications, open_player_projections, first_plan_node, move_text, read_result, read_tree, reload, solve
+from .scenarios import WhatIfError, find_player, saved_players
 from .settings import load_solver_settings
 from .solve import _screenshot, _set_slider, open_optimise_tab, set_horizon
-from .whatif import (MINUTES, STOPPED, WhatIfError, _click, _gw, _minutes, _modifications, _projections, clean_up, find_player, first_plan_node,
-                     move_text, open_player, read_result, read_tree, saved_players, solve)
 
-STATE_FILE = OUTPUT_DIR / "minutes_state.json"
 FROM_BENCH = 30
 MOST = 8
 OUT = "out|rested|injured|suspended|banned|missing|unavailable|sidelined|not playing"
@@ -137,20 +138,8 @@ def _coming(page: Page) -> tuple[str, str]:
     return first_plan_node(tree), base
 
 
-def _reload(page: Page) -> None:
-    page.reload(wait_until="domcontentloaded")  # drafts disappear
-    page.locator(".react-flow__node-planNode").first.wait_for(timeout=60000)
-    page.wait_for_timeout(3000)
-    open_optimise_tab(page)
-
-
-def _open_projections(page: Page, base: str) -> None:
-    _click(page, base)
-    _projections(page, "players")
-
-
 def _table(page: Page, base: str) -> list[dict[str, str]]:
-    _open_projections(page, base)
+    open_player_projections(page, base)
     page.get_by_placeholder(re.compile("^search", re.I)).last.fill("")  # the file only has the players found by the search
     page.wait_for_timeout(1200)
     with page.expect_download(timeout=30000) as download:
@@ -172,7 +161,7 @@ def _row(rows: list[dict[str, str]], p: dict[str, Any]) -> dict[str, str]:
 def set_minutes(page: Page, p: dict[str, Any], gw: int) -> float:
     """Returns the expected minutes that Solio should have now."""
     open_player(page, p["name"], p["club"])
-    usual = _minutes(page, gw)
+    usual = read_minutes(page, gw)
     middle = page.get_by_label(MINUTES[1], exact=True).first
     label = middle.get_attribute("aria-label") or middle.evaluate("e => e.labels[0].innerText")
     sliders = [page.get_by_label(x, exact=True).first for x in MINUTES]
@@ -184,7 +173,7 @@ def set_minutes(page: Page, p: dict[str, Any], gw: int) -> float:
         if share:
             _set_slider(page, slider, round(share, 2))
     page.wait_for_timeout(500)
-    got = _minutes(page, gw)
+    got = read_minutes(page, gw)
     if any(abs(a - b) > 0.011 for a, b in zip(got, goal)):
         raise WhatIfError(f"could not change the minutes of {p['name']}")
     page.get_by_role("button", name="Close player details").first.click()
@@ -192,39 +181,12 @@ def set_minutes(page: Page, p: dict[str, Any], gw: int) -> float:
     return area(goal, turn)
 
 
-@live.no_stop()
-def reset_minutes(page: Page) -> None:
-    """Undo what an interrupted or finished run changed. Does nothing when there is nothing to undo."""
-    if not STATE_FILE.exists():
-        return
-    _reload(page)
-    _open_projections(page, _coming_base(page))
-    button = page.get_by_role("button", name="Reset Projections").first
-    if _modifications(page):
-        button.click()
-        window = page.get_by_role("alertdialog").or_(page.get_by_role("dialog")).last
-        window.get_by_role("button", name=re.compile("^reset projections$", re.I)).last.click()
-        page.wait_for_timeout(2500)  # let Solio save
-        _reload(page)
-        _open_projections(page, _coming_base(page))
-        if _modifications(page):
-            raise WhatIfError("THE CHANGED MINUTES ARE STILL IN SOLIO. Use Projections -> Reset Projections there")
-    STATE_FILE.unlink()
-    print("The minutes in Solio are as they were.")
-
-
-def _coming_base(page: Page) -> str:
-    """Like _coming(), but also when the plan has branches."""
-    tree = read_tree(page)
-    return next(b for a, b in tree["edges"] if a == "root" and tree["nodes"][b]["kind"] == "infoNode")
-
-
 def usual_minutes(page: Page, base: str, players: list[dict[str, Any]], gw: int) -> list[dict[str, str]]:
     """Check that everybody can be changed, and add "club" and "usual". Returns Solio's projections. Nothing is changed."""
     if other := next((p for p in players if p["gw"] and p["gw"] != gw), None):
         raise WhatIfError(f"GW{other['gw']} is not the coming gameweek (GW{gw}); use What if? for later gameweeks")
     before = _table(page, base)
-    if _modifications(page):
+    if modifications(page):
         raise WhatIfError("you changed projections in Solio yourself, so nothing was done")
     for p in players:
         row = _row(before, p)
@@ -236,9 +198,9 @@ def usual_minutes(page: Page, base: str, players: list[dict[str, Any]], gw: int)
 
 def change_minutes(page: Page, base: str, players: list[dict[str, Any]], gw: int) -> list[dict[str, str]]:
     """Change them in Solio and check it. Returns the new projections. Undone by reset_minutes(), also after an interruption."""
-    STATE_FILE.write_text(json.dumps([describe(p) for p in players]), encoding="utf-8")
+    MINUTES_FILE.write_text(json.dumps([describe(p) for p in players]), encoding="utf-8")
     for p in players:
-        _open_projections(page, base)
+        open_player_projections(page, base)
         p["expected"] = set_minutes(page, p, gw)
     rows = _table(page, base)
     for p in players:  # never solve with other minutes than asked for
@@ -272,13 +234,13 @@ def run(page: Page, players: list[dict[str, Any]], settings: dict[str, Any]) -> 
     page.wait_for_timeout(1500)
     first, base = _coming(page)
     nodes = read_tree(page)["nodes"]
-    gw, last = _gw(nodes[first]), max(_gw(n) or 0 for n in nodes.values())
+    gw, last = week_of(nodes[first]), max(week_of(n) or 0 for n in nodes.values())
     before = usual_minutes(page, base, players, gw)
     live.step("Solving with the normal minutes")
     normal = _solved(page, first, settings, before, gw)
     try:
         live.step("Changing the minutes")
-        _reload(page)
+        reload(page)
         rows = change_minutes(page, base, players, gw)
         live.step("Solving with your minutes")
         changed = _solved(page, first, settings, rows, gw)
@@ -313,30 +275,27 @@ def main() -> int:
     if args.show:
         print("\n".join(f"Minutes: {describe(p, club=True)}" for p in players))
         return 0
-    playwright, context = create_browser_context(headless=True, sharp=args.live)
-    page = context.pages[0] if context.pages else context.new_page()
-    try:
-        open_solio(page)
-        if args.live:
-            live.start(page)
-        if args.clean:
-            clean_up(page)
-            return 0
-        data = run(page, players, load_solver_settings(verbose=False))
-    except live.Stopped:
-        clean_up(page)  # does nothing if that is already done
-        print("\nStopped.")
-        return STOPPED
-    except WhatIfError as e:
-        print(f"\nERROR: {e}")
-        return 2
-    except Exception as e:
-        print(f"\nERROR: {type(e).__name__}: {e}")
-        return 1
-    finally:
-        live.stop()
-        context.close()
-        playwright.stop()
+    with browser_page(sharp=args.live) as page:
+        try:
+            open_solio(page)
+            if args.live:
+                live.start(page)
+            if args.clean:
+                clean_up(page)
+                return 0
+            data = run(page, players, load_solver_settings(verbose=False))
+        except live.Stopped:
+            clean_up(page)  # does nothing if that is already done
+            print("\nStopped.")
+            return live.STOPPED
+        except WhatIfError as e:
+            print(f"\nERROR: {e}")
+            return 2
+        except Exception as e:
+            print(f"\nERROR: {type(e).__name__}: {e}")
+            return 1
+        finally:
+            live.stop()
     file = OUTPUT_DIR / f"minutes_{datetime.now():%Y%m%d_%H%M%S}.json"
     file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     for key, name in (("normal", "Normal minutes"), ("changed", ", ".join(p["text"] for p in data["players"]))):

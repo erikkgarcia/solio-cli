@@ -1,10 +1,12 @@
 """Browser management utilities."""
 
+import contextlib
 import fcntl
 import shutil
 import time
+from collections.abc import Iterator
 
-from playwright.sync_api import BrowserContext, Playwright, sync_playwright
+from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwright
 
 from .config import CHROME_PROFILE_DIR, PROJECT_ROOT
 
@@ -60,6 +62,17 @@ def create_browser_context(headless: bool = True, wait_s: float = 1500, sharp: b
     except BaseException:
         _unlock_profile()
         raise
+
+
+@contextlib.contextmanager
+def browser_page(headless: bool = True, wait_s: float = 1500, sharp: bool = False) -> Iterator[Page]:
+    """A page in the browser of create_browser_context(), which is closed afterwards."""
+    playwright, context = create_browser_context(headless, wait_s, sharp)
+    try:
+        yield context.pages[0] if context.pages else context.new_page()
+    finally:
+        context.close()
+        playwright.stop()
 
 
 def _launch(headless: bool, sharp: bool = False) -> tuple[Playwright, BrowserContext]:
