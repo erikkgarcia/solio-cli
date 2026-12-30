@@ -1074,6 +1074,8 @@ def main() -> int:
     ap.add_argument("--max", type=int, default=MAX_BRANCHES, help=f"maximum number of branches (default {MAX_BRANCHES})")
     ap.add_argument("--best", type=int, default=0, metavar="n", help="only for matches that may move: solve the n combinations that represent all of them best "
                     "(without checks), and save them as output/branched_<time>.json")
+    ap.add_argument("--weeks", type=int, default=0, metavar="n", help="plan this many gameweeks (2-19) instead of horizon_weeks in solver_settings.yaml; "
+                    "together with --best the result is saved as output/long_<time>.json")
     ap.add_argument("--clean", action="store_true", help="only remove branches left by an interrupted run")
     args = ap.parse_args()
     try:
@@ -1081,6 +1083,9 @@ def main() -> int:
         uncertainties, players = split(args.scenarios, saved_players(), coming)
         if not uncertainties and not players and not args.clean:
             ap.error("give at least one uncertainty")
+        if args.weeks and not 2 <= args.weeks <= FULL:
+            raise WhatIfError(f"--weeks is a number from 2 to {FULL}")
+        settings = load_solver_settings(verbose=False) | ({"horizon_weeks": args.weeks} if args.weeks else {})
         if args.best and (args.best < 2 or players or any(u["options"][0]["kind"] != "fixture" for u in uncertainties)):
             raise WhatIfError("--best needs 2 or more, and is only for matches that may move")
         if args.show:
@@ -1089,7 +1094,7 @@ def main() -> int:
                 print(f"Minutes: {describe(p, club=True)} GW{coming}")
             if not uncertainties:
                 return 0
-            last = min(LAST_GW, args.gw + int(load_solver_settings(verbose=False).get("horizon_weeks") or 12) - 1) if args.gw else LAST_GW
+            last = min(LAST_GW, args.gw + int(settings.get("horizon_weeks") or 12) - 1) if args.gw else LAST_GW
             uncertainties = [within(u, args.gw + 1, last) for u in uncertainties]
             leaves = combine(uncertainties, args.gw + 1, LAST_GW)
             leaves = reduce(leaves, args.best) if args.best else leaves
@@ -1112,7 +1117,7 @@ def main() -> int:
         if args.clean:
             clean_up(page)
             return 0
-        data = run(page, uncertainties, load_solver_settings(verbose=False), not (args.no_checks or args.best), args.max, players, args.best)
+        data = run(page, uncertainties, settings, not (args.no_checks or args.best), args.max, players, args.best)
     except live.Stopped:
         clean_up(page)  # does nothing if that is already done
         print("\nStopped.")
@@ -1127,7 +1132,8 @@ def main() -> int:
         live.stop()
         context.close()
         playwright.stop()
-    file = OUTPUT_DIR / f"{'branched' if args.best else 'whatif'}_{datetime.now():%Y%m%d_%H%M%S}.json"
+    kind = "whatif" if not args.best else "long" if args.weeks else "branched"
+    file = OUTPUT_DIR / f"{kind}_{datetime.now():%Y%m%d_%H%M%S}.json"
     file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\nGW{data['gameweek']} now: {move_text(data['now'])}" + (
         f"  (with Solio's own minutes: {move_text(data['normal']['now'])})" if "normal" in data else "") + "\n")

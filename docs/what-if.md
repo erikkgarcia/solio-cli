@@ -69,6 +69,9 @@ With two pairs of matches there are quickly 12 or more combinations. `--best 5` 
 uv run solio-whatif --best 5 "FUL-LIV or IPS-CRY moves from GW30" "EVE-TOT or MCI-MUN moves from GW30"     # about 4 minutes
 ```
 
+A match that moves to a gameweek after the plan ends only counts as a missing match. Add `--weeks 19` (the maximum) to see further ahead, with more combinations
+because more dates fit in the plan: `--best 8 --weeks 19` took about 10 minutes. The result is then `output/long_<time>.json`.
+
 ## Chip plans
 
 ```bash
