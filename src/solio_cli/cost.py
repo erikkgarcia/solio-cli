@@ -40,7 +40,7 @@ from .login import open_solio
 from .plan import first_plan_node, move_text, read_result, read_tree, reload, solve, week_of
 from .scenarios import WhatIfError, find_player, fold, saved_players
 from .settings import SettingsError, load_solver_settings
-from .solve import _screenshot, open_optimise_tab, set_horizon
+from .solve import _screenshot, set_horizon
 
 MOST = 5
 TIE = 1.0  # points; Solio's best plan can be this far from the real best (another move was once 0.3 ahead of it)
